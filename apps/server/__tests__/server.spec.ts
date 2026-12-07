@@ -222,8 +222,11 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     );
     const writes = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort();
     expect(writes).toEqual([...WRITE_TOOLS].sort());
-    const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'hive-app.json'), 'utf8')) as { id: string; actions_write: string[] };
+    const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'hive-app.json'), 'utf8')) as { id: string; actions_write: string[]; version: string; run: unknown };
     expect(manifest.id).toBe('web-crawler');
+    // 하이브 계약에서 run은 객체다(배열이면 app install이 거절한다).
+    expect(manifest.run).toEqual({ command: 'scripts/hive-app.sh' });
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect([...manifest.actions_write].sort()).toEqual([...WRITE_TOOLS].sort());
     await client.close();
   });
