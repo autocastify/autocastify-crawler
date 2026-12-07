@@ -39,6 +39,8 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | `CRAWLER_DATA_DIR` | 데이터 폴더. SQLite(`crawler.db`)·Chrome 프로필(`profiles/`)·결과 파일(`results/`)·내려받은 파일은 **이 폴더 아래에만** 둔다 | `HIVE_APP_DATA`가 있으면 그 아래 `crawler`, 없으면 OS 사용자 데이터 폴더(리눅스 `~/.local/share/autocastify-crawler`, 맥 `~/Library/Application Support/autocastify-crawler`, 윈도우 `%APPDATA%\autocastify-crawler`) |
 | `AUTOCAST_EXTRACT_CORPUS_DIR`·`AUTOCAST_OUTBOUND_PAUSES_FILE`·`AUTOCAST_OUTBOUND_HOSTS_FILE` | 추출 계획 폴더·외부 접속 관문 파일 둘. **서버는 값이 없으면 데이터 폴더 아래(`extract-corpus/`·`outbound/pauses.json`·`outbound/hosts.json`)로 채운다.** 값을 주면 그것이 이긴다(autocastify가 관문 파일을 따로 준다) | 데이터 폴더 아래 |
 | `CRAWLER_MAX_PARALLEL` | 겹쳐 도는 수집 수 상한(같은 프로필 이름은 상관없이 차례) | `3` |
+| `CRAWLER_PROFILE_IDLE_MINUTES` | 로그인 프로필 세션이 안 쓰이면 스스로 닫는 시간(분) | `10` |
+| `CRAWLER_SECRET_<이름>` | `profile_act`의 `{key}`·매크로가 푸는 비밀 값(접두어 필수) | 없음 |
 | `CRAWLER_PORT` | HTTP 포트 | `HIVE_APP_PORT`, 없으면 `4810` |
 | `HIVE_APP_API`·`HIVE_APP_TOKEN` | 있으면 수집 끝·실패를 `POST {HIVE_APP_API}/v1/notify`로 알린다(Bearer). 하이브 밖에서는 알림을 생략한다 | 없음 |
 | `CRAWLER_SECRET_*` | 설정(매크로)이 이름으로 꺼내 쓰는 비밀값. **이 접두어가 붙은 환경 변수만** 내준다 — 다른 환경 변수는 설정이 읽지 못한다 | 없음 |
@@ -137,8 +139,23 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | `job_cancel {job_id}` | 읽기 | 끝나지 않은 작업 취소(도는 작업은 결과를 버린다) |
 | `extract_script`·`submit_extraction` | 읽기 | 사람 브라우저 길 |
 | `profile_list {}` | 읽기 | 프로필 이름·크기 |
+| `profile_open {profile, url?, headed?}` | **쓰기** | 로그인 프로필 브라우저를 연다 → `{profile_session_id}` |
+| `profile_act {profile_session_id, act, …}` | **쓰기** | `click`·`type`·`key`·`goto`·`read` 한 걸음 |
+| `profile_close {profile_session_id}` | **쓰기** | 닫는다 — 닫아야 로그인이 프로필에 남는다 |
 
-`cause`는 `invalid_config`·`structure_changed`·`login_required`·`captcha`·`blocked`·`timeout`·`cancelled`·`not_found`와 그 밖의 오류 `error`다(`app_busy`는 아직 안 낸다). `job_result`의 `pages`는 수집기가 쪽 수를 돌려주지 않아 `null`이다. `hive-app.json`의 `actions_write`가 쓰기 둘(`save_config`·`collect_save`)을 표시한다.
+`cause`는 `invalid_config`·`structure_changed`·`login_required`·`captcha`·`blocked`·`timeout`·`cancelled`·`not_found`와 그 밖의 오류 `error`다(`app_busy`는 아직 안 낸다). `job_result`의 `pages`는 수집기가 쪽 수를 돌려주지 않아 `null`이다. `hive-app.json`의 `actions_write`가 쓰기 다섯(`save_config`·`collect_save`·`profile_open`·`profile_act`·`profile_close`)을 표시한다. `cause`에 `app_busy`도 낸다(프로필 잠금).
+
+### 로그인 프로필 동작
+
+막힐 때 AI가 로그인을 한 걸음씩 풀고, 평소에는 설정의 매크로로 푼다. 프로필은 Chrome 로그인 상태가 든 폴더다.
+
+- **이름으로만** 받는다 — `데이터 폴더/profiles/<이름>`(영문·숫자·`_.-`, 1~64자, 경로 문자·앞 점 불가 → `invalid_config`). 설정의 `browserOptions.userDataDir`도 같은 이름이다.
+- **잠금**은 수집 큐와 같다. 수집이 그 프로필을 쓰는 중이거나 이미 열린 세션이 있으면 `profile_open`은 `app_busy`다. 열려 있는 동안 그 프로필의 수집은 `profile_close`(또는 자동 닫기)까지 기다린다.
+- `profile_act`의 `type`은 비밀 값을 **값이 아니라 `{key:"CRAWLER_SECRET_…"}`**(환경 변수 이름)로 받는다. 서버가 풀어 입력에만 쓰고 출력·로그·오류 문구에 남기지 않는다(`typed:{secret:<이름>}`만 돌려준다). 접두어 `CRAWLER_SECRET_`가 없는 이름은 거절한다.
+- `read`는 지금 화면의 제목·주소·보이는 글(앞 1500자)·조작할 수 있는 요소 30개(선택자 힌트·종류·글)만 낸다. 입력 칸에 든 값은 읽지 않는다. `goto`·`open`의 주소는 수집과 같은 안전 검사를 거친다(사설·로컬 주소는 막힘).
+- **자동 닫기** — 열고 안 쓰면 닫는다. 기본 **10분**, 환경 변수 `CRAWLER_PROFILE_IDLE_MINUTES`(분)로 바꾼다. 근거(추정): AI가 로그인을 몇 걸음으로 푸는 데는 몇 분이면 되고 사람이 캡차를 풀어 주는 시간을 넉넉히 줘도, Chrome 하나가 메모리 300~500MB를 쥐므로 오래 두지 않는다.
+- 🔴 **로그인이 이어지는 것은 만료가 있는 쿠키(로그인 유지)뿐이다.** 세션 쿠키(만료 없음)는 브라우저를 닫으면 프로필에 남지 않는다.
+- **프로필 삭제 동작은 없다**(지우면 되돌릴 수 없다). 지우려면 사람이 데이터 폴더의 `profiles/<이름>` 폴더를 직접 지운다(위치는 위 「설정」의 `CRAWLER_DATA_DIR`).
 
 ## 하이브 앱으로 설치
 

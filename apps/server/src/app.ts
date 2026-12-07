@@ -9,8 +9,13 @@ import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferV
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
 import { DEFAULT_MAX_PARALLEL, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
+import { InputError } from './errors.js';
+import { ProfileSessions, type ProfileAct } from './profile-sessions.js';
+import type { BrowserLauncher } from '@autocast/browser';
 import { createNotifier, type Notifier } from './notify.js';
 import { Store, type JobRecord } from './store.js';
+
+export { InputError };
 
 /** 시크릿 이름의 접두어다. 설정(매크로)이 `process.env` 아무 변수나 읽어 가지 못하게 이 접두어가 붙은 것만 준다. */
 export const SECRET_ENV_PREFIX = 'CRAWLER_SECRET_';
@@ -68,17 +73,6 @@ export interface JobView {
   resultGone: string | null;
 }
 
-/** 입력이 틀렸을 때 던진다. `cause`는 계약의 오류 까닭(`invalid_config`·`not_found`…)이다. */
-export class InputError extends Error {
-  constructor(
-    message: string,
-    readonly cause: 'invalid_config' | 'not_found' = 'invalid_config',
-    readonly hint?: string,
-  ) {
-    super(message);
-  }
-}
-
 function toView(job: JobRecord, volatile?: { summary: JobSummary }): JobView {
   const summary = job.summary === null ? (volatile?.summary ?? null) : (JSON.parse(job.summary) as JobSummary);
   const { persist, ...rest } = job;
@@ -94,6 +88,10 @@ export interface AppOptions {
   execute?: CrawlExecutor;
   /** 동시에 도는 수집 수 상한. 기본은 환경 변수 `CRAWLER_MAX_PARALLEL`, 없으면 3. */
   maxParallel?: number;
+  /** 로그인 프로필 세션이 브라우저를 띄우는 방법. 기본은 Puppeteer(시험에서 바꿔 끼운다). */
+  launcher?: BrowserLauncher;
+  /** 프로필 세션이 안 쓰이면 스스로 닫는 시간(밀리초). 기본은 환경 변수 `CRAWLER_PROFILE_IDLE_MINUTES`, 없으면 10분. */
+  profileIdleMs?: number;
   log?: (message: string) => void;
 }
 
@@ -102,6 +100,7 @@ export class App {
   readonly dataDir: string;
   readonly store: Store;
   readonly runner: JobRunner;
+  readonly profiles: ProfileSessions;
 
   constructor(options: AppOptions = {}) {
     const env = options.env ?? process.env;
@@ -116,7 +115,17 @@ export class App {
       maxParallel: options.maxParallel ?? parseMaxParallel(env.CRAWLER_MAX_PARALLEL),
       ...(options.log === undefined ? {} : { log: options.log }),
     });
-    setDefaultSecretResolver(new PrefixedEnvSecretResolver(env));
+    const resolver = new PrefixedEnvSecretResolver(env);
+    setDefaultSecretResolver(resolver);
+    this.profiles = new ProfileSessions({
+      dataDir: this.dataDir,
+      resolver,
+      env,
+      acquireProfile: (profile) => this.runner.acquireProfile(profile),
+      ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
+      ...(options.profileIdleMs === undefined ? {} : { idleMs: options.profileIdleMs }),
+      ...(options.log === undefined ? {} : { log: options.log }),
+    });
   }
 
   /** 설정을 검사해 이름으로 저장한다. 모양이 틀리면 {@link InputError}. */
@@ -212,6 +221,21 @@ export class App {
     }
   }
 
+  /** 로그인 프로필 브라우저를 연다. 수집이 그 프로필을 쓰는 중이면 `app_busy`. */
+  profileOpen(input: { profile: string; url?: string; headed?: boolean }): ReturnType<ProfileSessions['open']> {
+    return this.profiles.open(input);
+  }
+
+  /** 열린 프로필 세션에서 한 동작을 한다(click·type·key·goto·read). */
+  profileAct(sessionId: string, act: ProfileAct): ReturnType<ProfileSessions['act']> {
+    return this.profiles.act(sessionId, act);
+  }
+
+  /** 프로필 세션을 닫는다 — 닫아야 로그인이 프로필에 남고 그 프로필의 수집이 이어진다. */
+  profileClose(sessionId: string): ReturnType<ProfileSessions['close']> {
+    return this.profiles.close(sessionId);
+  }
+
   /** 데이터 폴더 아래 프로필의 이름과 크기(MB)만 낸다 — 내용은 보이지 않는다. */
   listProfiles(): { profile: string; size_mb: number }[] {
     const root = join(this.dataDir, DATA_LAYOUT.profiles);
@@ -280,6 +304,7 @@ export class App {
   }
 
   async close(): Promise<void> {
+    await this.profiles.closeAll();
     await this.runner.idle();
     this.store.close();
   }

@@ -210,6 +210,22 @@ export class JobRunner {
     return true;
   }
 
+  /**
+   * 프로필을 통째로 쥔다(로그인 프로필 세션용) — 수집 큐와 같은 잠금이다. 그 프로필의 수집이 있거나 이미 쥐어져 있으면 `undefined`,
+   * 쥐었으면 놓는 함수를 돌려준다. 쥐고 있는 동안 그 프로필의 수집은 놓을 때까지 기다린다.
+   */
+  acquireProfile(profile: string): (() => void) | undefined {
+    const key = resolveProfileDir('', profile);
+    if (this.chains.has(key)) return undefined;
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => (open = resolve));
+    this.chains.set(key, held);
+    return () => {
+      open();
+      if (this.chains.get(key) === held) this.chains.delete(key);
+    };
+  }
+
   /** 지금까지 등록된 작업이 모두 끝나길 기다린다(시험·종료용). */
   async idle(): Promise<void> {
     while (this.pending.size > 0) await Promise.allSettled([...this.pending]);

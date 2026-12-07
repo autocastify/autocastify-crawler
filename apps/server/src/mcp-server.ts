@@ -28,6 +28,7 @@ const HINTS: Record<string, string> = {
   timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',
   cancelled: '취소한 작업이다 — 필요하면 다시 시작한다.',
   not_found: '이름·id를 find_config·config_get으로 다시 찾는다.',
+  app_busy: '그 프로필을 쓰는 수집이 끝나길 기다리거나 열린 세션을 profile_close 한다.',
 };
 
 /** 휘발 결과의 값 한 칸을 자르는 길이(계약 — 칸당 120자). */
@@ -118,7 +119,7 @@ function contractFail(error: unknown) {
 }
 
 /** 쓰기 동작의 이름이다 — `hive-app.json`의 `actions_write`와 같아야 한다(시험이 대조한다). */
-export const WRITE_TOOLS = ['save_config', 'collect_save'] as const;
+export const WRITE_TOOLS = ['save_config', 'collect_save', 'profile_open', 'profile_act', 'profile_close'] as const;
 
 /**
  * 수집 도구를 노출하는 MCP 서버를 만든다 — 이름·꼴은 하이브 동작 계약 v0을 따른다.
@@ -310,6 +311,67 @@ export function createCrawlerMcpServer(app: App): McpServer {
     'profile_list',
     { annotations: { readOnlyHint: true }, title: '로그인 프로필 목록', description: '데이터 폴더 아래 로그인 프로필의 이름과 크기(MB)만 낸다. 내용은 보이지 않는다.', inputSchema: {} },
     async () => contract(() => ({ profiles: app.listProfiles() })),
+  );
+
+  server.registerTool(
+    'profile_open',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      title: '로그인 프로필 브라우저 열기',
+      description:
+        '🔴 로그인을 한 걸음씩 풀 때 쓴다 — 프로필(이름만, 데이터 폴더/profiles/<이름>)로 브라우저를 열고 {profile_session_id}를 돌려준다. url을 주면 거기로 간다. 수집이 그 프로필을 쓰는 중이면 app_busy. 열고 오래(기본 10분) 안 쓰면 스스로 닫힌다. 다 풀면 profile_close로 닫아야 로그인이 프로필에 남아 같은 프로필의 수집이 이어 쓴다(만료가 있는 쿠키만 남는다). 프로필 삭제 동작은 없다 — 지우려면 사람이 데이터 폴더에서 지운다.',
+      inputSchema: { profile: z.string().describe('프로필 이름 — 영문·숫자·_.- (경로 문자 불가)'), url: z.string().optional(), headed: z.boolean().optional().describe('창을 띄운다(사람이 직접 풀 때). 표시 장치가 없으면 실패한다') },
+    },
+    async (input) => contractAsync(() => app.profileOpen({ profile: input.profile, ...(input.url === undefined ? {} : { url: input.url }), ...(input.headed === undefined ? {} : { headed: input.headed }) })),
+  );
+
+  server.registerTool(
+    'profile_act',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      title: '로그인 프로필 브라우저 조작',
+      description:
+        '열린 프로필 세션에서 한 동작을 한다. act: click {selector | text(+selector 범위)} · type {selector, text} · key {key: Enter 등} · goto {url} · read {selector?}. 🔴 비밀 값(비밀번호 등)은 text에 값을 쓰지 않고 {key:"CRAWLER_SECRET_…"}(환경 변수 이름)로 준다 — 값은 서버가 풀어 입력에만 쓰고 어디에도 돌려주지 않는다. read는 지금 화면의 제목·주소·보이는 글(앞 1500자)·조작 요소(선택자 힌트)를 작게 낸다(입력 칸의 값은 읽지 않는다). 모든 동작이 끝난 화면의 url·title을 함께 낸다.',
+      inputSchema: {
+        profile_session_id: z.string(),
+        act: z.enum(['click', 'type', 'key', 'goto', 'read']),
+        selector: z.string().optional(),
+        text: z.union([z.string(), z.object({ key: z.string() })]).optional().describe('type: 입력할 글 또는 {key:"비밀 이름"} / click: 이 글이 든 요소를 누른다'),
+        key: z.string().optional().describe('key: 누를 키(Enter·Tab…)'),
+        url: z.string().optional().describe('goto: 갈 주소'),
+      },
+    },
+    async (input) =>
+      contractAsync(async () => {
+        const need = <T>(value: T | undefined, name: string): T => {
+          if (value === undefined) throw new InputError(`${input.act}에는 ${name}가 필요하다`);
+          return value;
+        };
+        switch (input.act) {
+          case 'click':
+            if (input.selector === undefined && typeof input.text !== 'string') throw new InputError('click에는 selector나 text가 필요하다');
+            return app.profileAct(input.profile_session_id, { act: 'click', ...(input.selector === undefined ? {} : { selector: input.selector }), ...(typeof input.text === 'string' ? { text: input.text } : {}) });
+          case 'type':
+            return app.profileAct(input.profile_session_id, { act: 'type', selector: need(input.selector, 'selector'), text: need(input.text, 'text') });
+          case 'key':
+            return app.profileAct(input.profile_session_id, { act: 'key', key: need(input.key, 'key') });
+          case 'goto':
+            return app.profileAct(input.profile_session_id, { act: 'goto', url: need(input.url, 'url') });
+          case 'read':
+            return app.profileAct(input.profile_session_id, { act: 'read', ...(input.selector === undefined ? {} : { selector: input.selector }) });
+        }
+      }),
+  );
+
+  server.registerTool(
+    'profile_close',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      title: '로그인 프로필 브라우저 닫기',
+      description: '프로필 세션을 닫는다. 닫아야 로그인이 프로필에 남고, 기다리던 그 프로필의 수집이 이어서 돈다.',
+      inputSchema: { profile_session_id: z.string() },
+    },
+    async ({ profile_session_id }) => contractAsync(() => app.profileClose(profile_session_id)),
   );
 
   server.registerTool(

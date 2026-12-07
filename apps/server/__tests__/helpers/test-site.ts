@@ -12,8 +12,13 @@ import type { AddressInfo } from 'node:net';
  *  - `/slow?ms=N`    N밀리초 늦게 응답하는 같은 페이지.
  *  - `/with-ad`     같은 상품 3행 + **제3자(광고) 스크립트**(`localhost` 호스트의 `/ad/hang.js`)를 싣는다. 광고 스크립트는 오래(8초) 붙들어 페이지를 느리게 만든다.
  *  - `/ad/hang.js`  8초 늦게 응답한다. 몇 번 요청됐는지 `adHits()`로 센다.
+ *  - `/login`       로그인 폼(`#user`·`#pass`·`#go`). POST는 사용자 `tester`·비밀번호 `LOGIN_PASSWORD`면 **만료가 있는 쿠키 `auth=1`**(로그인 유지)을 심고 `/home`으로 보낸다. 틀리면 「로그인 실패」.
+ *  - `/home`        쿠키 `auth=1`이 있으면 「환영 tester」와 상품 1행, 없으면 「로그인이 필요하다」(상품 없음).
  * 수집기는 사설 주소 접속을 막으므로 시험은 `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK=true`를 준다.
  */
+/** 시험 사이트 로그인 비밀번호(시험용 가짜 값). 시험은 이 값이 출력·로그에 없는지 본다. */
+export const LOGIN_PASSWORD = 'pw-Zx9-secret-77';
+
 export async function startTestSite(): Promise<{ server: Server; url: string; adHits: () => number; close: () => Promise<void> }> {
   let adHits = 0;
   const server = createServer((req, res) => {
@@ -24,6 +29,32 @@ export async function startTestSite(): Promise<{ server: Server; url: string; ad
       res.statusCode = hasLogin ? 200 : 401;
       res.setHeader('content-type', 'text/plain');
       return void res.end(hasLogin ? `file-${file[1]}` : 'login required');
+    }
+    if (url.pathname === '/login' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      req.on('end', () => {
+        const form = new URLSearchParams(body);
+        if (form.get('user') === 'tester' && form.get('pass') === LOGIN_PASSWORD) {
+          res.writeHead(302, { location: '/home', 'set-cookie': 'auth=1; Path=/; Max-Age=3600' }).end();
+        } else {
+          res.setHeader('content-type', 'text/html; charset=utf-8').end('<!doctype html><title>로그인</title><p>로그인 실패</p>');
+        }
+      });
+      return;
+    }
+    if (url.pathname === '/login') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return void res.end('<!doctype html><title>로그인</title><form method="post" action="/login"><input id="user" name="user" placeholder="아이디"><input id="pass" name="pass" type="password" placeholder="비밀번호"><button id="go" type="submit">로그인</button></form>');
+    }
+    if (url.pathname === '/home') {
+      const authed = /(^|;\s*)auth=1(;|$)/.test(req.headers.cookie ?? '');
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return void res.end(
+        authed
+          ? '<!doctype html><title>홈</title><h1>환영 tester</h1><ul><li class="item"><a class="name" href="/p/1">회원 전용 상품</a><span class="price">9,000원</span></li></ul>'
+          : '<!doctype html><title>홈</title><p>로그인이 필요하다</p>',
+      );
     }
     if (url.pathname === '/ad/hang.js') {
       adHits += 1;

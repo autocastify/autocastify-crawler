@@ -5,5 +5,5 @@
   "contract": 1,
   "run": ["scripts/hive-app.sh"],
   "permissions": ["notify"],
-  "actions_write": ["save_config", "collect_save"]
+  "actions_write": ["save_config", "collect_save", "profile_open", "profile_act", "profile_close"]
 }
