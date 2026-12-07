@@ -10,7 +10,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { App, PrefixedEnvSecretResolver } from '../src/app.js';
-import { resolveDataDir, resolveProfileDir } from '../src/data-dir.js';
+import { applyDataDirEnv, resolveDataDir, resolveProfileDir } from '../src/data-dir.js';
 import { startHttpServer, type HttpHandle } from '../src/http-server.js';
 import type { CrawlExecutor } from '../src/job-runner.js';
 import { createCrawlerMcpServer, WRITE_TOOLS } from '../src/mcp-server.js';
@@ -47,6 +47,16 @@ describe('데이터 폴더', () => {
     expect(resolveDataDir({ XDG_DATA_HOME: '/x' }, 'linux', '/home/u')).toBe(join('/x', 'autocastify-crawler'));
     expect(resolveDataDir({}, 'darwin', '/Users/u')).toBe(join('/Users/u', 'Library', 'Application Support', 'autocastify-crawler'));
     expect(resolveDataDir({ APPDATA: 'C:\\Roaming' }, 'win32', 'C:\\Users\\u')).toBe(join('C:\\Roaming', 'autocastify-crawler'));
+  });
+
+  it('추출 계획 폴더·관문 파일 기본 위치를 데이터 폴더 아래로 모으되, 이미 준 값이 이긴다', () => {
+    const env: NodeJS.ProcessEnv = { AUTOCAST_OUTBOUND_HOSTS_FILE: '/given/hosts.json' };
+    applyDataDirEnv(env, '/d');
+    expect(env).toEqual({
+      AUTOCAST_EXTRACT_CORPUS_DIR: join('/d', 'extract-corpus'),
+      AUTOCAST_OUTBOUND_PAUSES_FILE: join('/d', 'outbound', 'pauses.json'),
+      AUTOCAST_OUTBOUND_HOSTS_FILE: '/given/hosts.json',
+    });
   });
 
   it('프로필은 설정이 적은 경로가 아니라 이름만 취해 데이터 폴더 아래에 둔다', () => {

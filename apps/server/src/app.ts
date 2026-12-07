@@ -5,7 +5,7 @@
 import { join } from 'node:path';
 import { SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
 import { webCrawlerConfigRequestSchema, type WebCrawlerConfig } from '@autocast/web-crawler';
-import { DATA_LAYOUT, resolveDataDir } from './data-dir.js';
+import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir } from './data-dir.js';
 import { JobRunner, type CrawlExecutor, type JobSummary } from './job-runner.js';
 import { createNotifier, type Notifier } from './notify.js';
 import { Store, type JobRecord } from './store.js';
@@ -60,6 +60,7 @@ export class App {
   constructor(options: AppOptions = {}) {
     const env = options.env ?? process.env;
     this.dataDir = options.dataDir ?? resolveDataDir(env);
+    applyDataDirEnv(env, this.dataDir);
     this.store = new Store(join(this.dataDir, DATA_LAYOUT.db));
     this.runner = new JobRunner({
       store: this.store,

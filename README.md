@@ -37,6 +37,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | 이름 | 뜻 | 기본 |
 |---|---|---|
 | `CRAWLER_DATA_DIR` | 데이터 폴더. SQLite(`crawler.db`)·Chrome 프로필(`profiles/`)·결과 파일(`results/`)·내려받은 파일은 **이 폴더 아래에만** 둔다 | `HIVE_APP_DATA`가 있으면 그 아래 `crawler`, 없으면 OS 사용자 데이터 폴더(리눅스 `~/.local/share/autocastify-crawler`, 맥 `~/Library/Application Support/autocastify-crawler`, 윈도우 `%APPDATA%\autocastify-crawler`) |
+| `AUTOCAST_EXTRACT_CORPUS_DIR`·`AUTOCAST_OUTBOUND_PAUSES_FILE`·`AUTOCAST_OUTBOUND_HOSTS_FILE` | 추출 계획 폴더·외부 접속 관문 파일 둘. **서버는 값이 없으면 데이터 폴더 아래(`extract-corpus/`·`outbound/pauses.json`·`outbound/hosts.json`)로 채운다.** 값을 주면 그것이 이긴다(autocastify가 관문 파일을 따로 준다) | 데이터 폴더 아래 |
 | `CRAWLER_PORT` | HTTP 포트 | `HIVE_APP_PORT`, 없으면 `4810` |
 | `HIVE_APP_API`·`HIVE_APP_TOKEN` | 있으면 수집 끝·실패를 `POST {HIVE_APP_API}/v1/notify`로 알린다(Bearer). 하이브 밖에서는 알림을 생략한다 | 없음 |
 | `CRAWLER_SECRET_*` | 설정(매크로)이 이름으로 꺼내 쓰는 비밀값. **이 접두어가 붙은 환경 변수만** 내준다 — 다른 환경 변수는 설정이 읽지 못한다 | 없음 |
