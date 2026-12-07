@@ -96,7 +96,11 @@ export const isSafeCrawlUrl = async (value: string, env: NodeJS.ProcessEnv = pro
  * {@link assertSafeCrawlUrl}과 같은 검사를 하고, 통과하면 **연결할 주소 하나를 돌려준다**(그 주소로 연결을 고정하라고 — 검사와 연결 사이에 이름을 다시 풀면 DNS 리바인딩 틈이 생긴다).
  * 안전하지 않거나 주소를 못 구하면 `undefined`다 — 호출자는 요청을 보내지 않는다(robots.txt는 못 받으면 "정한 간격 없음"이다).
  */
-export const resolveSafeCrawlAddress = async (value: string, env: NodeJS.ProcessEnv = process.env): Promise<PinnedAddress | undefined> => {
+export const resolveSafeCrawlAddress = async (
+  value: string,
+  env: NodeJS.ProcessEnv = process.env,
+  resolveHost: (hostname: string) => Promise<{ address: string; family: number }[]> = (hostname) => lookup(hostname, { all: true }),
+): Promise<PinnedAddress | undefined> => {
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
@@ -108,9 +112,10 @@ export const resolveSafeCrawlAddress = async (value: string, env: NodeJS.Process
     const family = isIP(hostname);
     if (family) return privateOk || !isPrivateAddress(hostname) ? { address: hostname, family: family as 4 | 6 } : undefined;
 
-    const addresses = await lookup(hostname, { all: true });
+    const addresses = await resolveHost(hostname);
     if (!privateOk && addresses.some(({ address }) => isPrivateAddress(address))) return undefined;
-    const first = addresses[0];
+    // IPv6 경로가 없는 기계가 많아 IPv4가 있으면 먼저 쓴다 — 안전 검사는 위에서 모든 주소에 이미 했다.
+    const first = addresses.find((entry) => entry.family === 4) ?? addresses[0];
     return first ? { address: first.address, family: first.family as 4 | 6 } : undefined;
   } catch {
     return undefined;

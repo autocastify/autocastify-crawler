@@ -32,9 +32,12 @@ export function pinnedFetch(input: string, pinned: PinnedAddress, init: { signal
         headers: { accept: 'text/plain,*/*;q=0.1', ...init.headers },
         signal: init.signal,
         // 이름 풀이를 검사한 주소로 대신한다 — 연결 직전의 두 번째 DNS 조회가 없다.
+        // 🔴 콜백을 **동기로 부르면 안 된다** — 연결이 곧바로 실패(ENETUNREACH)할 때 소켓이 아직 붙기 전에 오류가 나서 요청 오류로 이어지지 않고 처리 안 된 'error'로 프로세스가 죽는다.
         lookup: (_hostname, options, callback) => {
-          if (options.all) (callback as (error: null, addresses: { address: string; family: number }[]) => void)(null, [{ address: pinned.address, family: pinned.family }]);
-          else callback(null, pinned.address, pinned.family);
+          process.nextTick(() => {
+            if (options.all) (callback as (error: null, addresses: { address: string; family: number }[]) => void)(null, [{ address: pinned.address, family: pinned.family }]);
+            else callback(null, pinned.address, pinned.family);
+          });
         },
       },
       (res) => {

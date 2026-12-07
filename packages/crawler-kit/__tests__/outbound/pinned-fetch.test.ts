@@ -43,7 +43,32 @@ describe('pinnedFetch', () => {
   });
 });
 
+describe('pinnedFetch 연결 오류', () => {
+  it.each(['http', 'https'])('닿을 수 없는 IPv6로 고정해도 처리 안 된 오류 없이 그 요청의 거절로 끝난다 (%s)', async (scheme) => {
+    const uncaught: unknown[] = [];
+    const onUncaught = (error: unknown) => uncaught.push(error);
+    process.on('uncaughtException', onUncaught);
+    try {
+      // 2001:db8::/32는 문서용 대역이라 어디에도 닿지 않는다 — IPv6 경로가 없으면 ENETUNREACH, 있어도 시간 초과로 거절된다.
+      await expect(pinnedFetch(`${scheme}://pin.invalid/robots.txt`, { address: '2001:db8::1', family: 6 }, { signal: AbortSignal.timeout(1500) })).rejects.toThrow();
+      await new Promise((ok) => setTimeout(ok, 200));
+    } finally {
+      process.off('uncaughtException', onUncaught);
+    }
+    expect(uncaught).toEqual([]);
+  });
+});
+
 describe('resolveSafeCrawlAddress', () => {
+  it('IPv4와 IPv6가 다 있으면 IPv4를 먼저 쓰고, 어느 쪽이든 사설이 섞이면 거절한다', async () => {
+    const both = async () => [{ address: '2606:4700::1', family: 6 }, { address: '93.184.216.34', family: 4 }];
+    await expect(resolveSafeCrawlAddress('https://example.test/x', {}, both)).resolves.toEqual({ address: '93.184.216.34', family: 4 });
+    const v6Only = async () => [{ address: '2606:4700::1', family: 6 }];
+    await expect(resolveSafeCrawlAddress('https://example.test/x', {}, v6Only)).resolves.toEqual({ address: '2606:4700::1', family: 6 });
+    const withPrivate = async () => [{ address: '93.184.216.34', family: 4 }, { address: 'fd00::1', family: 6 }];
+    await expect(resolveSafeCrawlAddress('https://example.test/x', {}, withPrivate)).resolves.toBeUndefined();
+  });
+
   it('사설·루프백·localhost·스킴 위반은 undefined, 공개 IP는 그 주소를 돌려준다', async () => {
     await expect(resolveSafeCrawlAddress('http://127.0.0.1/robots.txt', {})).resolves.toBeUndefined();
     await expect(resolveSafeCrawlAddress('http://10.1.2.3/x', {})).resolves.toBeUndefined();
