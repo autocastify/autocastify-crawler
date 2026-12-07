@@ -2,7 +2,7 @@
  * @author Seok Kyun. Choi.
  * @since 2026-10-06
  */
-import { readlinkSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readlinkSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,6 +22,18 @@ export function readProfileLockOwner(userDataDir: string): ProfileLockOwner | un
   }
   const match = /^(.+)-(\d+)$/.exec(target);
   return match ? { host: match[1], pid: Number(match[2]) } : undefined;
+}
+
+/** 파일이 있고 다른 프로세스가 배타로 쥐고 있어 열 수 없으면 `true`. 없거나 열리면(주인 없음) `false`. */
+function isWindowsFileLocked(path: string): boolean {
+  if (!existsSync(path)) return false;
+  try {
+    closeSync(openSync(path, 'r+'));
+    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+  }
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -45,7 +57,11 @@ export function isProfileLockedByLiveBrowser(
   userDataDir: string,
   isAlive: (pid: number) => boolean = isProcessAlive,
   currentHost: string = hostname(),
+  platform: NodeJS.Platform = process.platform,
+  isFileLocked: (path: string) => boolean = isWindowsFileLocked,
 ): boolean {
+  // 윈도우 Chrome은 `SingletonLock` 링크 대신 프로필의 `lockfile`을 배타로 열어 쥔다 — 살아 있는 주인만 그것을 열지 못하게 한다.
+  if (platform === 'win32') return isFileLocked(join(userDataDir, 'lockfile'));
   const owner = readProfileLockOwner(userDataDir);
   if (!owner || owner.host !== currentHost) return false;
   return isAlive(owner.pid);

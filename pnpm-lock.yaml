@@ -56,6 +56,24 @@ importers:
         specifier: 8.63.0
         version: 8.63.0(eslint@9.39.5)(typescript@5.9.3)
 
+  apps/server:
+    dependencies:
+      '@autocast/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
+      '@autocast/crawler-kit':
+        specifier: workspace:*
+        version: link:../../packages/crawler-kit
+      '@autocast/web-crawler':
+        specifier: workspace:*
+        version: link:../../packages/web-crawler
+      '@modelcontextprotocol/sdk':
+        specifier: 1.30.0
+        version: 1.30.0(zod@3.25.76)
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+
   packages/browser:
     dependencies:
       '@autocast/crawler-kit':

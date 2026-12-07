@@ -1,0 +1,119 @@
+/**
+ * @author Seok Kyun. Choi.
+ * @since 2026-12-08
+ */
+import { readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { App, InputError } from './app.js';
+
+const BODY_LIMIT = 4 * 1024 * 1024;
+
+function readBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > BODY_LIMIT) {
+        reject(new InputError('본문이 너무 크다'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      try {
+        resolve(text === '' ? {} : JSON.parse(text));
+      } catch {
+        reject(new InputError('JSON 본문이 아니다'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function send(res: ServerResponse, status: number, payload: unknown): void {
+  res.statusCode = status;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+/** 수집 서버 HTTP 손잡이다. */
+export interface HttpHandle {
+  port: number;
+  close(): Promise<void>;
+}
+
+/**
+ * 얇은 HTTP 서버를 `127.0.0.1`에만 묶어 띄운다. 인증은 없다 — 대신 브라우저가 보낸 요청(`Origin` 있음)과
+ * 허용 목록 밖의 `Host`(DNS rebinding)는 거절한다. `port`가 0이면 빈 포트를 고른다.
+ */
+export async function startHttpServer(app: App, port: number, log: (message: string) => void = (m) => console.error(m)): Promise<HttpHandle> {
+  let actualPort = port;
+  const server: Server = createServer((req, res) => {
+    handle(app, () => actualPort, req, res).catch((error: unknown) => {
+      if (error instanceof InputError) return send(res, 400, { error: error.message });
+      log(`요청 처리 실패: ${error instanceof Error ? error.message : String(error)}`);
+      send(res, 500, { error: 'internal error' });
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve());
+  });
+  const address = server.address();
+  if (address !== null && typeof address === 'object') actualPort = address.port;
+  log(`HTTP 서버 시작 http://127.0.0.1:${actualPort}`);
+  return {
+    port: actualPort,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+async function handle(app: App, port: () => number, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.headers.origin !== undefined || ![`127.0.0.1:${port()}`, `localhost:${port()}`].includes(req.headers.host ?? '')) {
+    return send(res, 403, { error: 'forbidden' });
+  }
+  const path = (req.url ?? '').split('?')[0].replace(/\/+$/, '') || '/';
+  const method = req.method ?? 'GET';
+
+  if (path === '/health' && method === 'GET') return send(res, 200, { ok: true });
+  if (path === '/v1/configs' && method === 'GET') return send(res, 200, { configs: app.store.listConfigs() });
+
+  const config = /^\/v1\/configs\/([^/]+)$/.exec(path);
+  if (config) {
+    const name = decodeURIComponent(config[1]);
+    if (method === 'GET') {
+      const found = app.store.getConfig(name);
+      return found === undefined ? send(res, 404, { error: 'not found' }) : send(res, 200, { name, config: found });
+    }
+    if (method === 'PUT') {
+      app.saveConfig(name, await readBody(req));
+      return send(res, 200, { name });
+    }
+  }
+
+  if (path === '/v1/crawls' && method === 'GET') return send(res, 200, { jobs: app.listJobs() });
+  if (path === '/v1/crawls' && method === 'POST') {
+    const body = (await readBody(req)) as { configName?: string; config?: unknown; args?: Record<string, unknown> };
+    return send(res, 202, { id: app.startCrawl(body).id });
+  }
+
+  const job = /^\/v1\/crawls\/([^/]+)(\/result)?$/.exec(path);
+  if (job && method === 'GET') {
+    const view = app.getJob(decodeURIComponent(job[1]));
+    if (view === undefined) return send(res, 404, { error: 'not found' });
+    if (job[2] === undefined) return send(res, 200, view);
+    if (view.summary === null) return send(res, 409, { error: `결과가 아직 없다(상태: ${view.state})`, state: view.state });
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.end(readFileSync(view.summary.file));
+    return;
+  }
+
+  send(res, 404, { error: 'not found' });
+}

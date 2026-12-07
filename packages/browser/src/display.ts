@@ -19,8 +19,15 @@ const X11_SOCKET_DIR = '/tmp/.X11-unix';
  * 그때 창 브라우저는 `Missing X server or $DISPLAY`로 죽으면서 30초 WS endpoint 시간 초과를 낸다(2026-10-06 로또 크롤). 그래서 로컬 디스플레이는
  * 소켓 파일까지 본다 — `DISPLAY=:N`이면 `/tmp/.X11-unix/XN`, `WAYLAND_DISPLAY`면 `$XDG_RUNTIME_DIR/<이름>`(절대 경로면 그 경로).
  * 원격(`host:N`) X는 소켓으로 확인할 수 없어 값이 있으면 참으로 본다.
+ * 맥(`darwin`)·윈도우(`win32`)는 화면이 있는 것으로 본다 — 서비스·SSH로 화면 없이 돌릴 때는 `headless:true`로 설정한다.
  */
-export function hasDisplay(env: NodeJS.ProcessEnv = process.env, socketExists: (path: string) => boolean = existsSync): boolean {
+export function hasDisplay(
+  env: NodeJS.ProcessEnv = process.env,
+  socketExists: (path: string) => boolean = existsSync,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  // 맥·윈도우는 X11·Wayland가 없어도 창 시스템이 늘 있다(로그인한 세션이면). 아래 소켓 판정은 리눅스 전용이다.
+  if (platform === 'darwin' || platform === 'win32') return true;
   const display = env.DISPLAY?.trim();
   if (display) {
     const local = /^:(\d+)(?:\.\d+)?$/.exec(display);
@@ -57,8 +64,9 @@ export function shouldForceHeadless(
   requestedHeadless: boolean | 'shell' | undefined,
   env: NodeJS.ProcessEnv = process.env,
   socketExists: (path: string) => boolean = existsSync,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return requestedHeadless === false && !hasDisplay(env, socketExists);
+  return requestedHeadless === false && !hasDisplay(env, socketExists, platform);
 }
 
 /**
