@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { buildWebCrawlerConfigJsonSchema } from '@autocast/web-crawler';
 import { z } from 'zod';
 import { App, InputError, type JobView } from './app.js';
 import { VOLATILE_TTL_MS } from './job-runner.js';
@@ -51,42 +52,14 @@ function clipCell(value: unknown): unknown {
   return typeof value === 'string' && value.length > HEAD_VALUE_MAX ? `${value.slice(0, HEAD_VALUE_MAX)}…` : value;
 }
 
-const CONFIG_SCHEMA = {
-  type: 'object',
-  required: ['title', 'url', 'timeout', 'maxConcurrency', 'collectionConfigs'],
-  properties: {
-    title: { type: 'string' },
-    url: { type: 'string', description: '주소 템플릿 — ${이름} 자리는 collect의 args로 채운다' },
-    source: { type: 'object', description: '{type: BROWSER|HTML|RSS|JSON|ANDROID, headers?} — 생략하면 BROWSER' },
-    args: { type: 'object', description: '주소 템플릿 인자의 기본값' },
-    timeout: { type: 'number', description: '밀리초' },
-    maxConcurrency: { type: 'number', minimum: 1 },
-    browserOptions: { type: 'object', description: 'userDataDir(로그인 프로필 이름)·blockThirdParty·extraBlockHosts 등' },
-    resultRetentionDays: { type: 'integer', minimum: 0, description: '저장 결과 보존 일수(0=영구). collect_save의 retention_days가 이긴다' },
-    saveResult: { type: 'boolean' },
-    shapeCheck: { type: 'boolean', description: '값 꼴 검사(기본 켬)' },
-    humanBrowser: { type: 'boolean', description: '사람 브라우저 길 표시' },
-    macroSpecs: { type: 'array', description: '수집 전 동작(클릭·입력·로그인 등)' },
-    collectionConfigs: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['selector', 'contentType', 'dataName', 'dataKey', 'extractionSpecs'],
-        properties: {
-          selector: { type: 'string', description: '행 하나를 가리키는 CSS 선택자' },
-          contentType: { const: 'CONTENT' },
-          dataName: { type: 'string' },
-          dataKey: { type: 'string' },
-          extractionSpecs: { type: 'array', description: '칸: {selector, contentType: TEXT|HTML|LINK|IMAGE|FILE, dataName, dataType: STRING|NUMBER|BOOLEAN, dataKey, download?}' },
-          paginationSpec: { type: 'object', description: '{selector, baseUrl, limit?, extractionSpec}' },
-          valueShapes: { type: 'object', description: '칸별 값 꼴 — 시험 수집(try_collect)의 suggestedValueShapes를 넣는다' },
-        },
-      },
-    },
-  },
-} as const;
+/**
+ * `config_schema`의 `schema` — 실제 설정 스키마에서 만든다. 이 서버는 안드로이드·AI 구현을 꽂지 않으므로 그 칸은 뺀다.
+ * 🔴 구현을 꽂으면 아래 옵션을 켠다(수집이 안 되는 칸을 AI 세션이 쓰지 않게).
+ */
+export const CONFIG_SCHEMA = buildWebCrawlerConfigJsonSchema({ android: false, ai: false });
 
-const CONFIG_EXAMPLES = [
+/** `config_schema`의 예시 — 시험이 스키마 검사를 통과하는지 본다. */
+export const CONFIG_EXAMPLES = [
   {
     title: '상품 목록',
     url: 'https://example.com/products?page=${page}',

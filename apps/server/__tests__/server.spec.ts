@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createWebCrawlerConfigRequestSchema } from '@autocast/web-crawler';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -13,7 +14,7 @@ import { App, PrefixedEnvSecretResolver } from '../src/app.js';
 import { applyDataDirEnv, resolveDataDir, resolveProfileDir } from '../src/data-dir.js';
 import { startHttpServer, type HttpHandle } from '../src/http-server.js';
 import type { CrawlExecutor } from '../src/job-runner.js';
-import { createCrawlerMcpServer, WRITE_TOOLS } from '../src/mcp-server.js';
+import { CONFIG_EXAMPLES, createCrawlerMcpServer, WRITE_TOOLS } from '../src/mcp-server.js';
 import { createNotifier, type Notification } from '../src/notify.js';
 
 const CONFIG = {
@@ -250,6 +251,11 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     expect(schema.ok).toBe(true);
     expect(schema.schema.required).toContain('collectionConfigs');
     expect(schema.examples.length).toBeGreaterThan(0);
+    expect(JSON.stringify(schema.schema)).not.toMatch(/ANDROID|discovery/); // 이 서버는 안드로이드·AI 구현을 꽂지 않는다
+    // examples는 설정 스키마 검사를 통과해야 한다 — AI 세션이 예시를 그대로 save_config에 넣는다.
+    const plain = createWebCrawlerConfigRequestSchema({ android: false, ai: false });
+    for (const example of schema.examples) expect(plain.safeParse(example)).toMatchObject({ success: true });
+    expect(schema.examples).toEqual(CONFIG_EXAMPLES);
     await client.close();
   });
 

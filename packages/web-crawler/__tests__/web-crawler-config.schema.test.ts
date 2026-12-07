@@ -2,7 +2,8 @@
  * @author Seok Kyun. Choi.
  * @since 2026-08-31
  */
-import { webCrawlerConfigRequestSchema } from '../src/web-crawler-config.schema.js';
+import { z } from 'zod';
+import { buildWebCrawlerConfigJsonSchema, createWebCrawlerConfigRequestSchema, toConfigJsonSchema, webCrawlerConfigRequestSchema } from '../src/web-crawler-config.schema.js';
 
 const MINIMAL_VALID_CONFIG = {
   title: 'cfg',
@@ -190,5 +191,44 @@ describe('webCrawlerConfigRequestSchema', () => {
       expect(issuePaths(withAndroid({ steps: [{ action: 'tap', args: {} }, { action: 'launch', args: { package: 'com.x$(id)' } }] }))).toContain('source.android.steps.1.args.package');
       expect(issuePaths(withAndroid({ steps: [{ action: 'launch', args: {} }] }))).toContain('source.android.steps.0.args.package');
     });
+  });
+});
+
+describe('설정 JSON Schema(config_schema)', () => {
+  const dump = (options?: { android?: boolean; ai?: boolean }) => JSON.stringify(buildWebCrawlerConfigJsonSchema(options));
+
+  it('실제 설정 스키마에서 만든다 — 스키마에 칸을 더하면 JSON Schema에도 나타난다', () => {
+    const extended = createWebCrawlerConfigRequestSchema().extend({ newField: z.string().describe('새 칸') });
+    const json = toConfigJsonSchema(extended) as { properties: Record<string, unknown> };
+    expect(json.properties).toHaveProperty('newField');
+    expect(buildWebCrawlerConfigJsonSchema()).toMatchObject({ type: 'object', required: expect.arrayContaining(['title', 'url', 'timeout', 'maxConcurrency', 'collectionConfigs']) });
+  });
+
+  it('매크로·품질·값 꼴 칸이 들어 있다', () => {
+    const text = dump();
+    for (const word of ['DISMISS-OVERLAY', 'AUTO-SCROLL-DOWN', 'valueShapes', 'quality', 'maxEmptyRatio', 'blockThirdParty']) expect(text).toContain(word);
+  });
+
+  it('재귀 칸(조건·추출 칸)은 $ref로 나오고 크기가 무한히 커지지 않는다', () => {
+    const text = dump();
+    expect(text).toContain('"$ref"');
+    expect(text.length).toBeLessThan(60_000);
+    expect(text).not.toContain('"$schema"');
+  });
+
+  it('꽂이가 없으면 안드로이드 source와 AI 추출 칸을 뺀다', () => {
+    const full = dump();
+    expect(full).toContain('ANDROID');
+    expect(full).toContain('discovery');
+    expect(full).toContain('reanalysisOnFailure');
+    const plain = dump({ android: false, ai: false });
+    for (const word of ['ANDROID', 'android', 'discovery', 'reanalysisOnFailure', 'NEWS_ARTICLE']) expect(plain).not.toContain(word);
+    expect(plain.length).toBeLessThan(full.length);
+  });
+
+  it('칸을 뺀 스키마도 검증에서 같은 칸을 거절한다', () => {
+    const plain = createWebCrawlerConfigRequestSchema({ android: false, ai: false });
+    expect(plain.safeParse(MINIMAL_VALID_CONFIG).success).toBe(true);
+    expect(plain.safeParse({ ...MINIMAL_VALID_CONFIG, source: { type: 'ANDROID' } }).success).toBe(false);
   });
 });

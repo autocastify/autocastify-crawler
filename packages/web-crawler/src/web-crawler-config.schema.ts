@@ -3,6 +3,7 @@
  * @since 2026-08-31
  */
 import { z } from 'zod';
+import { zodToJsonSchema } from 'zod-to-json-schema';
 
 /**
  * `WebCrawlerConfigRequest`의 구조를 그대로 옮긴 zod 스키마다. `crawler_config_create`·`crawler_config_update` MCP 도구가
@@ -167,6 +168,10 @@ interface ExtractionSpecInput {
   download?: boolean;
 }
 
+/**
+ * 컬렉션 설정 스키마를 만든다. `ai`가 `false`면 AI 추출 칸(`discovery`)을 뺀다 — AI 구현이 안 꽂힌 쪽이 쓸 수 없는 칸을 보여 주지 않으려는 것이다.
+ */
+function buildCollectionConfigSchema(ai: boolean) {
 const extractionSpecSchema: z.ZodType<ExtractionSpecInput> = z.lazy(() =>
   z.object({
     selector: z.string(),
@@ -178,7 +183,8 @@ const extractionSpecSchema: z.ZodType<ExtractionSpecInput> = z.lazy(() =>
     dataKey: z.string(),
     converter: converterSpecSchema.optional(),
     extractionSpecs: z.array(extractionSpecSchema).optional(),
-    discovery: extraExtractionDiscoverySpecSchema.optional(),
+    // 칸을 빼도 타입은 그대로다 — 조건부 펼침은 형을 `unknown`으로 넓히므로 좁혀 둔다.
+    ...((ai ? { discovery: extraExtractionDiscoverySpecSchema.optional() } : {}) as { discovery: z.ZodOptional<typeof extraExtractionDiscoverySpecSchema> }),
     description: z.string().optional(),
     download: z.boolean().optional(),
   }),
@@ -220,6 +226,8 @@ const collectionConfigSchema = z.object({
     })
     .optional(),
 });
+return collectionConfigSchema;
+}
 
 /**
  * `WebCrawlerConfigRequest`와 같은 필수·선택 필드 구성이다(HTTP DTO 기준 — `timeout`·`maxConcurrency`는
@@ -265,33 +273,68 @@ const androidSourceSchema = z
       }
     });
   });
-const sourceSchema = z
-  .object({
-    type: z.enum(['BROWSER', 'HTML', 'RSS', 'JSON', 'ANDROID']),
-    headers: z.record(z.string(), z.string()).optional(),
-    android: androidSourceSchema.optional(),
-  })
-  .optional();
+/** 소스 스키마를 만든다. `android`가 `false`면 `ANDROID` 종류와 `android` 칸을 뺀다. */
+function buildSourceSchema(android: boolean) {
+  return z
+    .object({
+      type: z.enum(android ? ['BROWSER', 'HTML', 'RSS', 'JSON', 'ANDROID'] : ['BROWSER', 'HTML', 'RSS', 'JSON']),
+      headers: z.record(z.string(), z.string()).optional(),
+      ...(android ? { android: androidSourceSchema.optional() } : {}),
+    })
+    .optional();
+}
 
-export const webCrawlerConfigRequestSchema = z.object({
-  title: z.string(),
-  url: z.string(),
-  /** 소스 종류. 생략하면 BROWSER. HTML·RSS·JSON은 브라우저 없이 가져오며 매크로·페이지네이션·LINK 후속 수집을 쓰면 거절된다. JSON은 컬렉션·필드 selector가 경로(`$.a.b[*]`, 필드는 항목 기준 상대 경로). */
-  source: sourceSchema,
-  args: z.record(z.string(), z.unknown()).optional(),
-  timeout: z.number().min(0),
-  browserOptions: browserOptionsSchema,
-  maxConcurrency: z.number().min(1),
-  resultRetentionDays: z.number().int().min(0).optional(),
-  saveResult: z.boolean().optional(),
-  /** 값 꼴 검사(기본 켬). */
-  shapeCheck: z.boolean().optional(),
-  /** 사람 브라우저 길 표시. */
-  humanBrowser: z.boolean().optional(),
-  /** 못 찾은 실패를 추출 분석으로 넘길지. 생략하면 넘긴다. */
-  reanalysisOnFailure: z.boolean().optional(),
-  /** 직전 성공 결과와 같으면 저장을 건너뛸지. 생략하면 건너뛴다. */
-  dedupeUnchanged: z.boolean().optional(),
-  macroSpecs: z.array(macroSpecSchema).optional(),
-  collectionConfigs: z.array(collectionConfigSchema),
-});
+/** 설정 스키마에 넣을 칸의 선택이다 — 쓰는 쪽이 구현을 꽂았을 때만 해당 칸을 낸다. */
+export interface WebCrawlerConfigSchemaOptions {
+  /** 안드로이드 구현이 꽂혀 있나. 기본 `true`. */
+  android?: boolean;
+  /** AI 추출 구현이 꽂혀 있나. 기본 `true`. */
+  ai?: boolean;
+}
+
+/** 설정 요청 스키마를 만든다 — 검증과 `config_schema`가 같은 정의를 쓴다. */
+export function createWebCrawlerConfigRequestSchema({ android = true, ai = true }: WebCrawlerConfigSchemaOptions = {}) {
+  const collectionConfigSchema = buildCollectionConfigSchema(ai);
+  return z.object({
+    title: z.string(),
+    url: z.string(),
+    /** 소스 종류. 생략하면 BROWSER. HTML·RSS·JSON은 브라우저 없이 가져오며 매크로·페이지네이션·LINK 후속 수집을 쓰면 거절된다. JSON은 컬렉션·필드 selector가 경로(`$.a.b[*]`, 필드는 항목 기준 상대 경로). */
+    source: buildSourceSchema(android),
+    args: z.record(z.string(), z.unknown()).optional(),
+    timeout: z.number().min(0),
+    browserOptions: browserOptionsSchema,
+    maxConcurrency: z.number().min(1),
+    resultRetentionDays: z.number().int().min(0).optional(),
+    saveResult: z.boolean().optional(),
+    /** 값 꼴 검사(기본 켬). */
+    shapeCheck: z.boolean().optional(),
+    /** 사람 브라우저 길 표시. */
+    humanBrowser: z.boolean().optional(),
+    ...(ai
+      ? {
+          /** 못 찾은 실패를 추출 분석으로 넘길지. 생략하면 넘긴다. */
+          reanalysisOnFailure: z.boolean().optional(),
+        }
+      : {}),
+    /** 직전 성공 결과와 같으면 저장을 건너뛸지. 생략하면 건너뛴다. */
+    dedupeUnchanged: z.boolean().optional(),
+    macroSpecs: z.array(macroSpecSchema).optional(),
+    collectionConfigs: z.array(collectionConfigSchema),
+  });
+}
+
+export const webCrawlerConfigRequestSchema = createWebCrawlerConfigRequestSchema();
+
+/**
+ * zod 스키마를 JSON Schema로 바꾼다. 재귀(조건·추출 칸)는 `$ref`로 나온다. 크기를 줄이려고 `$schema` 선언은 뺀다.
+ */
+export function toConfigJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const json = zodToJsonSchema(schema, { target: 'jsonSchema7', $refStrategy: 'root' }) as Record<string, unknown>;
+  delete json.$schema;
+  return json;
+}
+
+/** 설정 스키마를 JSON Schema로 낸다(`config_schema` 동작의 `schema`) — 위 zod 스키마에서 만들므로 칸이 바뀌면 따라 바뀐다. */
+export function buildWebCrawlerConfigJsonSchema(options: WebCrawlerConfigSchemaOptions = {}): Record<string, unknown> {
+  return toConfigJsonSchema(createWebCrawlerConfigRequestSchema(options));
+}
