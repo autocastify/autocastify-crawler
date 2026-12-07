@@ -2,7 +2,7 @@
  * @author Seok Kyun. Choi.
  * @since 2026-12-08
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -198,32 +198,141 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     expect(hostStatus).toBe(403);
   });
 
-  it('MCP: 동작 목록이 나오고, 쓰기 동작 표시가 hive-app.json과 같다', async () => {
-    make(fakeExecutor(100));
+  /** MCP 클라이언트를 붙이고 도구 호출 결과(JSON)를 읽는 도우미. */
+  const connect = async () => {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    const mcp = createCrawlerMcpServer(app);
-    await mcp.connect(serverSide);
+    await createCrawlerMcpServer(app).connect(serverSide);
     const client = new Client({ name: 't', version: '1' });
     await client.connect(clientSide);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+      return result.isError === true ? { schemaError: result.content[0]!.text } : (JSON.parse(result.content[0]!.text) as Record<string, never>);
+    };
+    return { client, call };
+  };
+
+  it('MCP: 동작 목록이 계약 이름과 같고, 쓰기 동작 표시가 hive-app.json과 같다', async () => {
+    make(fakeExecutor(100));
+    const { client } = await connect();
 
     const tools = (await client.listTools()).tools;
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['crawler_config_find', 'crawler_config_list', 'crawler_config_save', 'crawler_crawl_saved', 'crawler_crawl_try', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status', 'extract_script', 'profile_list', 'submit_extraction'].sort(),
+      ['collect', 'collect_save', 'config_get', 'config_schema', 'extract_script', 'find_config', 'job_cancel', 'job_result', 'job_status', 'profile_list', 'result_page', 'save_config', 'submit_extraction', 'try_collect'].sort(),
     );
     const writes = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort();
     expect(writes).toEqual([...WRITE_TOOLS].sort());
-    const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'hive-app.json'), 'utf8')) as { actions_write: string[] };
+    const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'hive-app.json'), 'utf8')) as { id: string; actions_write: string[] };
+    expect(manifest.id).toBe('web-crawler');
     expect([...manifest.actions_write].sort()).toEqual([...WRITE_TOOLS].sort());
+    await client.close();
+  });
 
-    const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]!.text);
-    await client.callTool({ name: 'crawler_config_save', arguments: { name: 'a', config: CONFIG } });
-    const { jobId } = JSON.parse(text(await client.callTool({ name: 'crawler_crawl_saved', arguments: { configName: 'a', save: true } }))) as { jobId: string };
-    expect(JSON.parse(text(await client.callTool({ name: 'crawler_job_status', arguments: { jobId } }))).state).toMatch(/queued|running/);
+  it('MCP: save_config·config_get·find_config·config_schema', async () => {
+    make(fakeExecutor(1));
+    const { client, call } = await connect();
+
+    expect(await call('save_config', { config: CONFIG, config_id: 'a' })).toMatchObject({ ok: true, config_id: 'a', version: 1 });
+    expect(await call('save_config', { config: CONFIG, config_id: 'a' })).toMatchObject({ ok: true, config_id: 'a', version: 2 });
+    expect((await call('save_config', { config: CONFIG })).config_id).toMatch(/^config-[0-9a-f]{10}$/); // 한글 제목 → 해시 id
+    expect(await call('save_config', { config: { title: 'x' }, config_id: 'bad' })).toMatchObject({ ok: false, cause: 'invalid_config' });
+    expect(await call('save_config', { config: CONFIG, config_id: '못쓰는 이름' })).toMatchObject({ ok: false, cause: 'invalid_config' });
+
+    expect(await call('config_get', { config_id: 'a' })).toMatchObject({ ok: true, config_id: 'a', version: 2, config: { title: '시험' } });
+    expect(await call('config_get', { config_id: 'nope' })).toMatchObject({ ok: false, cause: 'not_found' });
+    expect((await call('config_get')).configs.map((c: { config_id: string }) => c.config_id)).toContain('a');
+
+    const found = await call('find_config', { url: 'http://127.0.0.1/' });
+    expect(found.matches[0]).toEqual({ config_id: 'a', name: '시험', hosts: ['127.0.0.1'], url_template: 'http://127.0.0.1/', args: {}, human_browser: false, last_ok_at: null });
+    expect((await call('find_config', { terms: ['시험'] })).matches.map((m: { config_id: string }) => m.config_id)).toContain('a');
+    expect(await call('find_config', { host: 'none.example', terms: ['없는말'] })).toEqual({ ok: true, matches: [] });
+
+    const schema = await call('config_schema');
+    expect(schema.ok).toBe(true);
+    expect(schema.schema.required).toContain('collectionConfigs');
+    expect(schema.examples.length).toBeGreaterThan(0);
+    await client.close();
+  });
+
+  it('MCP: collect는 결과를 남기지 않고 collect_save만 남긴다 — job_result·result_page 꼴', async () => {
+    make(fakeExecutor(50));
+    const { client, call } = await connect();
+    await call('save_config', { config: CONFIG, config_id: 'a' });
+
+    const volatile = await call('collect', { config_id: 'a' });
+    expect(volatile).toMatchObject({ ok: true, state: expect.stringMatching(/queued|running/), saved: false });
     await app.runner.idle();
-    const result = JSON.parse(text(await client.callTool({ name: 'crawler_job_result', arguments: { jobId } })));
-    expect(result.state).toBe('done');
-    expect(result.summary.totalRowCount).toBe(7);
-    expect(notes).toHaveLength(1);
+    expect((await call('job_status', { job_id: volatile.job_id })).state).toBe('done');
+    const result = await call('job_result', { job_id: volatile.job_id });
+    expect(result).toMatchObject({ ok: true, rows_total: 7, saved: false, rows_file: null, files_dir: null, files: [], quality: { ok: true }, columns: [{ name: 'name', type: 'text' }] });
+    expect(result.head).toHaveLength(5);
+    expect(result.head[0].name.length).toBeLessThanOrEqual(121); // 120자 + …
+    expect(new Date(result.expires_at).getTime() - Date.now()).toBeGreaterThan(59 * 60 * 1000);
+    expect(existsSync(join(dir, 'results')) ? readdirSync(join(dir, 'results')).length : 0).toBe(0); // 휘발 수집은 결과 파일을 만들지 않는다
+
+    const page = await call('result_page', { job_id: volatile.job_id, offset: 5, limit: 10 });
+    expect(page).toMatchObject({ ok: true, rows_total: 7, offset: 5 });
+    expect(page.rows).toHaveLength(2);
+    expect((await call('result_page', { job_id: volatile.job_id, offset: 0, limit: 201 })).schemaError).toBeDefined();
+    expect(await call('result_page', { job_id: 'nope', offset: 0, limit: 5 })).toMatchObject({ ok: false, cause: 'not_found' });
+
+    const kept = await call('collect_save', { config_id: 'a', retention_days: 7 });
+    await app.runner.idle();
+    const keptResult = await call('job_result', { job_id: kept.job_id });
+    expect(keptResult).toMatchObject({ ok: true, saved: true, rows_total: 7 });
+    expect(existsSync(keptResult.rows_file)).toBe(true);
+    expect(Math.round((new Date(keptResult.expires_at).getTime() - Date.now()) / (24 * 3600 * 1000))).toBe(7);
+
+    const forever = await call('collect_save', { config_id: 'a', retention_days: 0 });
+    await app.runner.idle();
+    expect((await call('job_result', { job_id: forever.job_id })).expires_at).toBeNull();
+    expect((await call('collect_save', { config_id: 'a' })).schemaError).toBeDefined(); // retention_days는 필수
+    expect(await call('collect', { config_id: 'nope' })).toMatchObject({ ok: false, cause: 'not_found' });
+    expect((await call('find_config', { url: 'http://127.0.0.1/' })).matches[0].last_ok_at).not.toBeNull();
+    await client.close();
+  });
+
+  it('MCP: 휘발 결과는 1시간 뒤 사라진다(59분엔 읽힌다)', async () => {
+    make(fakeExecutor(1));
+    const { client, call } = await connect();
+    await call('save_config', { config: CONFIG, config_id: 'a' });
+    const { job_id } = await call('collect', { config_id: 'a' });
+    await app.runner.idle();
+
+    const real = Date.now();
+    const spy = jest.spyOn(Date, 'now');
+    try {
+      spy.mockReturnValue(real + 59 * 60 * 1000);
+      expect((await call('job_result', { job_id })).ok).toBe(true);
+      spy.mockReturnValue(real + 61 * 60 * 1000);
+      expect(await call('job_result', { job_id })).toMatchObject({ ok: false, cause: 'not_found' });
+      expect(await call('result_page', { job_id, offset: 0, limit: 5 })).toMatchObject({ ok: false, cause: 'not_found' });
+    } finally {
+      spy.mockRestore();
+    }
+    await client.close();
+  });
+
+  it('MCP: 실패는 {ok:false, cause, message, hint}이고, job_cancel은 끝나지 않은 작업만 취소한다', async () => {
+    make(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      throw new Error('SELECTOR_NOT_FOUND: li.item');
+    });
+    const { client, call } = await connect();
+    await call('save_config', { config: CONFIG, config_id: 'a' });
+
+    const failing = await call('collect', { config_id: 'a' });
+    await app.runner.idle();
+    expect(await call('job_result', { job_id: failing.job_id })).toMatchObject({ ok: false, cause: 'structure_changed', hint: expect.any(String), message: expect.any(String) });
+    expect(await call('job_status', { job_id: failing.job_id })).toMatchObject({ ok: true, state: 'failed', cause: 'structure_changed' });
+    expect(await call('job_cancel', { job_id: failing.job_id })).toMatchObject({ ok: true, cancelled: false });
+
+    const running = await call('collect', { config_id: 'a' });
+    expect(await call('job_cancel', { job_id: running.job_id })).toMatchObject({ ok: true, cancelled: true });
+    await app.runner.idle();
+    expect(await call('job_status', { job_id: running.job_id })).toMatchObject({ state: 'failed', cause: 'cancelled' });
+    expect(await call('job_result', { job_id: running.job_id })).toMatchObject({ ok: false, cause: 'cancelled' });
+    expect(notes.filter((n) => n.title.includes('취소'))).toHaveLength(0);
+    expect(await call('job_cancel', { job_id: 'nope' })).toMatchObject({ ok: false, cause: 'not_found' });
     await client.close();
   });
 });

@@ -78,6 +78,8 @@ export class Store {
     `);
     // 먼저 만든 데이터 폴더도 열리게 새 칸을 덧붙인다.
     const columns = (this.db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map((c) => c.name);
+    const configColumns = (this.db.prepare('PRAGMA table_info(configs)').all() as { name: string }[]).map((c) => c.name);
+    if (!configColumns.includes('version')) this.db.exec('ALTER TABLE configs ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
     if (!columns.includes('failure_kind')) this.db.exec('ALTER TABLE jobs ADD COLUMN failure_kind TEXT');
     if (!columns.includes('persist')) this.db.exec('ALTER TABLE jobs ADD COLUMN persist INTEGER NOT NULL DEFAULT 1');
     if (!columns.includes('expires_at')) this.db.exec('ALTER TABLE jobs ADD COLUMN expires_at TEXT');
@@ -87,11 +89,31 @@ export class Store {
       .run(new Date().toISOString());
   }
 
-  /** 설정을 이름으로 저장한다(있으면 덮어쓴다). */
-  saveConfig(name: string, config: unknown): void {
+  /** 설정을 이름으로 저장한다(있으면 덮어쓴다). 저장할 때마다 1씩 오르는 버전을 돌려준다. */
+  saveConfig(name: string, config: unknown): number {
     this.db
-      .prepare('INSERT INTO configs (name, body, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at')
+      .prepare('INSERT INTO configs (name, body, updated_at, version) VALUES (?, ?, ?, 1) ON CONFLICT(name) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at, version=configs.version+1')
       .run(name, JSON.stringify(config), new Date().toISOString());
+    return this.getConfigVersion(name) ?? 1;
+  }
+
+  getConfigVersion(name: string): number | undefined {
+    const row = this.db.prepare('SELECT version FROM configs WHERE name=?').get(name) as { version: number } | undefined;
+    return row?.version;
+  }
+
+  /** 이 설정으로 마지막에 성공한 작업이 끝난 시각. 없으면 `null`. */
+  lastOkAt(configName: string): string | null {
+    const row = this.db.prepare(`SELECT MAX(finished_at) AS at FROM jobs WHERE config_name=? AND state='done'`).get(configName) as { at: string | null };
+    return row.at;
+  }
+
+  /** 작업을 취소로 끝낸다. 아직 끝나지 않은 작업만 바꾸고 바꿨는지 돌려준다. */
+  cancelJob(id: string): boolean {
+    const result = this.db
+      .prepare(`UPDATE jobs SET state='failed', error='취소했다', failure_kind='cancelled', finished_at=? WHERE id=? AND state IN ('queued','running')`)
+      .run(new Date().toISOString(), id);
+    return Number(result.changes) > 0;
   }
 
   getConfig(name: string): unknown | undefined {

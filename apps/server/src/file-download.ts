@@ -30,6 +30,8 @@ export interface DownloadedFile {
   bytes: number;
   sha256: string;
   error?: string;
+  /** 이 파일 주소가 들어 있던 칸의 dataKey. */
+  column?: string;
 }
 
 /** 쿠키가 이 주소에 붙는 쿠키인가(도메인·경로·secure). */
@@ -128,7 +130,7 @@ export async function downloadFiles(input: {
         cell.dataValue = absolute;
         let file = done.get(absolute);
         if (file === undefined) {
-          file = await downloadOne(absolute, input.dir, input.cookies, maxBytes);
+          file = { ...(await downloadOne(absolute, input.dir, input.cookies, maxBytes)), column: cell.dataKey };
           done.set(absolute, file);
         }
         extra.push({ contentType: 'TEXT', dataName: `${cell.dataName} 로컬 경로`, dataType: 'STRING', dataKey: `${cell.dataKey}_localPath`, dataValue: file.localPath });

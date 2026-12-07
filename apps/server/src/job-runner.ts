@@ -15,6 +15,7 @@ import {
   type BrowserLauncher,
   type BrowserOptions,
   type CollectionResult,
+  type ExtractionSpec,
   type NavigationObservation,
   type WebCrawlerConfig,
 } from '@autocast/web-crawler';
@@ -30,8 +31,8 @@ export const SUMMARY_HEAD_ROWS = 5;
 const SUMMARY_VALUE_MAX = 200;
 /** 저장하되 보존 일수를 안 준 설정의 보존 일수다. 영구는 `resultRetentionDays: 0`으로 따로 준다. */
 export const DEFAULT_RETENTION_DAYS = 30;
-/** 휘발 결과를 메모리에 두는 시간이다. 지나면 읽을 수 없다. */
-export const VOLATILE_TTL_MS = 30 * 60 * 1000;
+/** 휘발 결과를 메모리에 두는 시간이다(하이브 동작 계약 v0 값 — 1시간). 지나면 읽을 수 없다. */
+export const VOLATILE_TTL_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 수집 하나의 요약이다 — 행 수 + 앞 몇 행. */
@@ -50,6 +51,12 @@ export interface JobSummary {
   file: string | null;
   /** 받은 파일 수(성공·실패 합). */
   fileCount: number;
+  /** 결과 칸(이름·종류) — 종류는 `text`·`link`·`file`. */
+  columns: { name: string; type: 'text' | 'link' | 'file' }[];
+  /** 받은 파일 목록(받은 것만). 휘발 수집은 수집이 끝나면 지워 경로가 더는 없다. */
+  files: { path: string; bytes: number; column: string }[];
+  /** 성공으로 끝난 작업의 품질 점검 — 0행·값 꼴 검사를 통과했다는 뜻이다. */
+  quality: { ok: boolean; checks: string[] };
   /** 받은 파일이 남아 있는가. 휘발 수집은 수집이 끝나면 지워 `false`다 — 행의 로컬 경로는 그 파일이 있었던 자리일 뿐이다. */
   filesKept: boolean;
 }
@@ -152,6 +159,7 @@ export class JobRunner {
   private readonly semaphore: Semaphore;
   private readonly execute: CrawlExecutor;
   private readonly log: (message: string) => void;
+  private readonly cancelled = new Set<string>();
   private readonly volatile = new Map<string, { full: FullResult; summary: JobSummary; until: number }>();
 
   constructor(private readonly options: JobRunnerOptions) {
@@ -163,8 +171,20 @@ export class JobRunner {
   }
 
   /** 작업을 등록하고 id를 바로 돌려준다. 수집은 뒤에서 돈다. */
-  submit(input: { config: WebCrawlerConfig; args?: Record<string, unknown>; configName?: string; save?: boolean }): JobRecord {
-    const config: WebCrawlerConfig = { ...input.config, args: { ...input.config.args, ...input.args } };
+  submit(input: { config: WebCrawlerConfig; args?: Record<string, unknown>; configName?: string; save?: boolean; retentionDays?: number; maxPages?: number }): JobRecord {
+    const config: WebCrawlerConfig = {
+      ...input.config,
+      args: { ...input.config.args, ...input.args },
+      ...(input.retentionDays === undefined ? {} : { resultRetentionDays: input.retentionDays }),
+      // 쪽 수 상한 — 페이지네이션이 있는 수집마다 한도를 이 값 이하로 줄인다.
+      ...(input.maxPages === undefined
+        ? {}
+        : {
+            collectionConfigs: input.config.collectionConfigs.map((c) =>
+              c.paginationSpec === undefined ? c : { ...c, paginationSpec: { ...c.paginationSpec, limit: Math.min(c.paginationSpec.limit ?? input.maxPages!, input.maxPages!) } },
+            ),
+          }),
+    };
     const persist = input.save ?? config.saveResult ?? false;
     const job = this.options.store.insertJob({ id: randomUUID(), title: config.title, configName: input.configName ?? null, persist });
     const profile = profileName(config);
@@ -178,6 +198,16 @@ export class JobRunner {
     this.pending.add(task);
     void task.then(() => this.pending.delete(task));
     return job;
+  }
+
+  /**
+   * 아직 끝나지 않은 작업을 취소한다 — 기다리는 작업은 돌지 않고, 도는 작업은 결과를 버린다(브라우저는 그 수집이 끝나야 닫힌다).
+   * 취소했으면 `true`, 이미 끝났거나 없으면 `false`.
+   */
+  cancel(id: string): boolean {
+    if (!this.options.store.cancelJob(id)) return false;
+    this.cancelled.add(id);
+    return true;
   }
 
   /** 지금까지 등록된 작업이 모두 끝나길 기다린다(시험·종료용). */
@@ -208,6 +238,7 @@ export class JobRunner {
 
   private async run(id: string, config: WebCrawlerConfig, persist: boolean): Promise<void> {
     const { store, dataDir } = this.options;
+    if (this.cancelled.has(id)) return;
     // 휘발이면 임시 폴더에 받고 끝에 지운다. 저장이면 데이터 폴더 아래 보존 기간 동안 둔다.
     const filesDir = join(dataDir, persist ? DATA_LAYOUT.downloads : DATA_LAYOUT.tmp, id);
     store.markRunning(id);
@@ -218,10 +249,13 @@ export class JobRunner {
       const browserOptions: BrowserOptions = profileName(config) === null ? {} : { userDataDir: resolveProfileDir(dataDir, requested) };
       const capturing = downloadKeys(config).size > 0 ? new CookieCapturingLauncher() : undefined;
       const results = await this.execute({ config, browserOptions, onNavigation: (o) => observations.push(o), ...(capturing === undefined ? {} : { launcher: capturing }) });
+      if (this.cancelled.has(id)) return;
       this.judge(config, results);
       const files = await this.download(config, results, filesDir, capturing?.cookies ?? []);
+      if (this.cancelled.has(id)) return;
       await this.complete(id, config, persist, results, files);
     } catch (error) {
+      if (this.cancelled.has(id)) return;
       await this.fail(id, config, error, observations);
       rmSync(filesDir, { recursive: true, force: true });
     } finally {
@@ -242,7 +276,7 @@ export class JobRunner {
   private async complete(id: string, config: WebCrawlerConfig, persist: boolean, results: CollectionResult[], files: DownloadedFile[]): Promise<void> {
     const { store, dataDir } = this.options;
     const full = this.toFull(id, config, results, files);
-    const summary = this.summarize(full, persist);
+    const summary = this.summarize(full, persist, config);
     if (persist) {
       const dir = join(dataDir, DATA_LAYOUT.results);
       mkdirSync(dir, { recursive: true });
@@ -310,8 +344,22 @@ export class JobRunner {
     };
   }
 
-  private summarize(full: FullResult, persist: boolean): JobSummary {
+  private summarize(full: FullResult, persist: boolean, config: WebCrawlerConfig): JobSummary {
+    const linkKeys = new Set<string>();
+    const fileKeys = downloadKeys(config);
+    const walk = (specs: ExtractionSpec[] | undefined): void => {
+      for (const spec of specs ?? []) {
+        if (spec.contentType === 'LINK') linkKeys.add(spec.dataKey);
+        walk(spec.extractionSpecs);
+      }
+    };
+    const hasShapes = config.collectionConfigs.some((c) => c.valueShapes !== undefined);
+    for (const c of config.collectionConfigs) walk(c.extractionSpecs);
+    const columnNames = [...new Set(full.collections.flatMap((c) => c.headers.map((h) => (typeof h === 'string' ? h : String((h as { key?: unknown; name?: unknown }).key ?? (h as { name?: unknown }).name ?? '')))))];
     return {
+      columns: columnNames.map((name) => ({ name, type: fileKeys.has(name) ? ('file' as const) : linkKeys.has(name) ? ('link' as const) : ('text' as const) })),
+      files: full.files.filter((f) => f.localPath !== '').map((f) => ({ path: f.localPath, bytes: f.bytes, column: f.column ?? '' })),
+      quality: { ok: true, checks: ['rows>0', ...(hasShapes && (config.shapeCheck ?? true) ? ['value_shapes'] : [])] },
       totalRowCount: full.collections.reduce((sum, c) => sum + c.data.length, 0),
       file: null,
       fileCount: full.files.length,

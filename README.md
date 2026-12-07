@@ -73,16 +73,16 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | `timeout` | 시간 초과 |
 | `error` | 그 밖의 오류 |
 
-🔴 **0행·꼴 어긋남은 성공이 아니다.** 꼴 검사는 설정의 `collectionConfigs[].valueShapes`(칸별 종류 text·number·date·url, 글자 수 범위, 빈 값 비율 상한)를 수집마다 대조한다. 값은 **설정을 만들 때 본 견본 행**에서 뽑는다 — 시험 수집(`crawl_try`) 응답의 `suggestedValueShapes`를 설정에 넣어 저장한다. 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행 실패는 끌 수 없다). 값의 30%를 넘게 어긋나야 실패다.
+🔴 **0행·꼴 어긋남은 성공이 아니다.** 꼴 검사는 설정의 `collectionConfigs[].valueShapes`(칸별 종류 text·number·date·url, 글자 수 범위, 빈 값 비율 상한)를 수집마다 대조한다. 값은 **설정을 만들 때 본 견본 행**에서 뽑는다 — 시험 수집(`try_collect`) 응답의 `suggestedValueShapes`를 설정에 넣어 저장한다. 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행 실패는 끌 수 없다). 값의 30%를 넘게 어긋나야 실패다.
 
 ### 사람 브라우저 길
 
 로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 등)에서 쓴다. 설정에 `humanBrowser: true`로 표시한다.
 
 1. `extract_script {config_id, args?}`(HTTP `POST /v1/crawls/extract-script`) → `{job_id, url, script, expect}` — 설정의 선택자로 **페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 내는 읽기 전용 스크립트**를 준다. 사람 브라우저에서 `url`을 연 채 `script`를 평가한다. 매크로·페이지네이션은 돌지 않고, 외부 요청·저장도 없다.
-2. `submit_extraction {job_id, rows}`(HTTP `POST /v1/crawls/:jobId/extraction` `{rows}`) — 그 JSON을 받아 서버 수집과 같은 값 꼴 검사·다듬기(`converter`)를 태운다. **휘발만**(결과를 남기지 않는다), 행은 `crawler_job_result`로 읽는다. 수집이 하나면 행 배열만 보내도 된다.
+2. `submit_extraction {job_id, rows}`(HTTP `POST /v1/crawls/:jobId/extraction` `{rows}`) — 그 JSON을 받아 서버 수집과 같은 값 꼴 검사·다듬기(`converter`)를 태운다. **휘발만**(결과를 남기지 않는다), 행은 `job_result`로 읽는다. 수집이 하나면 행 배열만 보내도 된다.
 
-이 동작들은 하이브 동작 계약 v0의 이름·꼴을 따른다 — 출력은 `{ok:true,…}` 또는 `{ok:false, cause, message, hint}`(`cause`: `invalid_config`·`not_found`·`structure_changed`·`login_required`·`captcha`·`blocked`·`timeout`). 같은 계약의 `profile_list {}`(이름·`size_mb`만)도 낸다(`profile_open·act·close·delete`는 아직 없다). 이미 있는 `crawler_*` 동작의 이름 맞춤은 별도 일이다.
+이 동작들은 하이브 동작 계약 v0의 이름·꼴을 따른다 — 출력은 `{ok:true,…}` 또는 `{ok:false, cause, message, hint}`(`cause`: `invalid_config`·`not_found`·`structure_changed`·`login_required`·`captcha`·`blocked`·`timeout`). 같은 계약의 `profile_list {}`(이름·`size_mb`만)도 낸다(`profile_open·act·close·delete`는 아직 없다). 수집·설정·작업 동작도 같은 계약 이름이다(아래 「MCP 도구」).
 
 ### 제3자 요청 차단
 
@@ -90,7 +90,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 ### 기본 휘발 · 저장 · 보존
 
-`saved` 수집은 **기본이 휘발**이다 — 결과를 DB·디스크에 쓰지 않고 메모리에 30분만 둔다(서버가 다시 뜨면 없다). 호출 인자 `save: true`나 설정의 `saveResult: true`를 켜면 결과 파일(`results/<작업 id>.json`)을 남긴다. 호출 인자가 설정보다 우선한다.
+`saved` 수집은 **기본이 휘발**이다 — 결과를 DB·디스크에 쓰지 않고 메모리에 1시간만 둔다(서버가 다시 뜨면 없다). MCP의 `collect`가 이것이고, `collect_save`가 남기는 쪽이다. HTTP는 호출 인자 `save: true`나 설정의 `saveResult: true`를 켜면 결과 파일(`results/<작업 id>.json`)을 남긴다. 호출 인자가 설정보다 우선한다.
 
 남긴 결과는 설정의 `resultRetentionDays`를 따른다 — **0이면 영구, 생략하면 30일**. 보존 기간이 지난 결과·받은 파일은 서버가 시작할 때와 한 시간마다 지운다(작업 기록은 `purged`로 남는다). 읽을 수 없는 결과는 `resultGone`에 까닭이 나온다.
 
@@ -120,7 +120,25 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 ### MCP 도구
 
-`crawler_config_list` · `crawler_config_find` · `crawler_config_save`(쓰기) · `crawler_crawl_try` · `crawler_crawl_saved`(쓰기) · `extract_script` · `submit_extraction`(읽기 — 휘발만) · `profile_list` · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 둘을 표시한다.
+하이브 동작 계약 v0의 이름·꼴이다. 앱 id는 `web-crawler`. 출력은 `{ok:true,…}` 또는 `{ok:false, cause, message, hint}`다.
+
+| 동작 | 종류 | 뜻 |
+|---|---|---|
+| `config_schema {}` | 읽기 | 설정 꼴(줄인 JSON Schema)과 예시 `{schema, examples[]}` |
+| `config_get {config_id?}` | 읽기 | 설정 본문, `config_id`가 없으면 목록 |
+| `save_config {config, config_id?}` | **쓰기** | 설정 저장 → `{config_id, version}`(덮어쓸 때마다 버전이 오른다). 삭제 동작은 없다 |
+| `find_config {url?\|host?\|terms?[]}` | 읽기 | `{matches:[{config_id,name,hosts,url_template,args,human_browser,last_ok_at}]}`, 없으면 `[]` |
+| `try_collect {config, args?}` | 읽기 | 저장 전 시험 수집(저장 없음·상한) |
+| `collect {config_id, args?, max_pages?}` | 읽기 | 휘발 수집 — 작업 id만 바로 돌려준다. 결과는 메모리에 **1시간** |
+| `collect_save {config_id, args?, max_pages?, retention_days}` | **쓰기** | 결과·받은 파일을 남기는 수집(`retention_days` N일, 0=영구) |
+| `job_status {job_id}` | 읽기 | 상태와 실패 까닭 |
+| `job_result {job_id}` | 읽기 | `{rows_total, pages, columns, head(5행·칸당 120자), rows_file, files_dir, files, quality, expires_at, saved}` + 기존 `summary` |
+| `result_page {job_id, offset, limit≤200}` | 읽기 | 행을 쪽으로 읽는다 |
+| `job_cancel {job_id}` | 읽기 | 끝나지 않은 작업 취소(도는 작업은 결과를 버린다) |
+| `extract_script`·`submit_extraction` | 읽기 | 사람 브라우저 길 |
+| `profile_list {}` | 읽기 | 프로필 이름·크기 |
+
+`cause`는 `invalid_config`·`structure_changed`·`login_required`·`captcha`·`blocked`·`timeout`·`cancelled`·`not_found`와 그 밖의 오류 `error`다(`app_busy`는 아직 안 낸다). `job_result`의 `pages`는 수집기가 쪽 수를 돌려주지 않아 `null`이다. `hive-app.json`의 `actions_write`가 쓰기 둘(`save_config`·`collect_save`)을 표시한다.
 
 ## 하이브 앱으로 설치
 

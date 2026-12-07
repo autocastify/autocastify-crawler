@@ -83,7 +83,7 @@ function toView(job: JobRecord, volatile?: { summary: JobSummary }): JobView {
   const summary = job.summary === null ? (volatile?.summary ?? null) : (JSON.parse(job.summary) as JobSummary);
   const { persist, ...rest } = job;
   let resultGone: string | null = null;
-  if (job.state === 'done' && summary === null) resultGone = job.purged ? '보존 기간이 지나 지웠다' : '휘발 결과의 보관 시간이 지났다(저장하려면 save를 켠다)';
+  if (job.state === 'done' && summary === null) resultGone = job.purged ? '보존 기간이 지나 지웠다' : '휘발 결과의 보관 시간(1시간)이 지났다(저장하려면 collect_save를 쓴다)';
   return { ...rest, persisted: persist, summary, resultGone };
 }
 
@@ -120,11 +120,11 @@ export class App {
   }
 
   /** 설정을 검사해 이름으로 저장한다. 모양이 틀리면 {@link InputError}. */
-  saveConfig(name: string, config: unknown): void {
+  saveConfig(name: string, config: unknown): number {
     if (!/^[\w.-]{1,64}$/.test(name)) throw new InputError('설정 이름은 영문·숫자·_.- 1~64자여야 한다');
     const parsed = webCrawlerConfigRequestSchema.safeParse(config);
     if (!parsed.success) throw new InputError(`설정이 맞지 않다: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
-    this.store.saveConfig(name, parsed.data);
+    return this.store.saveConfig(name, parsed.data);
   }
 
   private parse(config: unknown): WebCrawlerConfig {
@@ -137,7 +137,7 @@ export class App {
    * 🔴 저장된 설정으로 수집한다(`crawl_saved`) — 설정 이름 + 주소 인자(`args`)·검색어(`query`, 주소 템플릿의 `${query}`)로 작업을 낸다. 작업 id를 바로 돌려준다.
    * 기본은 결과를 남기지 않는다(휘발). `save`를 켜거나 설정의 `saveResult`가 켜져 있으면 남기고 `resultRetentionDays`를 따른다.
    */
-  startSaved(input: { configName: string; args?: Record<string, unknown>; query?: string; save?: boolean }): JobView {
+  startSaved(input: { configName: string; args?: Record<string, unknown>; query?: string; save?: boolean; retentionDays?: number; maxPages?: number }): JobView {
     const stored = this.store.getConfig(input.configName);
     if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${input.configName}`, 'not_found');
     const args = { ...input.args, ...(input.query === undefined ? {} : { query: input.query }) };
@@ -147,6 +147,8 @@ export class App {
         args,
         configName: input.configName,
         ...(input.save === undefined ? {} : { save: input.save }),
+        ...(input.retentionDays === undefined ? {} : { retentionDays: input.retentionDays }),
+        ...(input.maxPages === undefined ? {} : { maxPages: input.maxPages }),
       }),
     );
   }
@@ -223,13 +225,33 @@ export class App {
   /** 저장된 설정(이름 = `config_id`)을 읽어 검사한다. */
   private configFor(configName: string): WebCrawlerConfig {
     const stored = this.store.getConfig(configName);
-    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${configName}`, 'not_found', 'find_config나 config_list로 이름을 찾는다');
+    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${configName}`, 'not_found', 'find_config나 config_get으로 이름을 찾는다');
     return this.parse(stored);
   }
 
   /** 주소·호스트·낱말로 맞는 저장 설정을 찾는다. 모델을 부르지 않는다. 없으면 빈 목록. */
-  findConfigs(query: { url?: string; host?: string; word?: string }): ConfigMatch[] {
-    return findConfigs(this.store.listConfigs(), query);
+  findConfigs(query: { url?: string; host?: string; word?: string; terms?: string[] }): ConfigMatch[] {
+    const { terms, ...rest } = query;
+    const all = this.store.listConfigs();
+    if (terms === undefined || terms.length === 0) return findConfigs(all, rest);
+    // 낱말이 여럿이면 낱말마다 찾아 설정별로 가장 높은 점수를 남긴다.
+    const best = new Map<string, ConfigMatch>();
+    for (const term of [...(rest.word === undefined ? [] : [rest.word]), ...terms])
+      for (const match of findConfigs(all, { ...rest, word: term })) if ((best.get(match.name)?.score ?? 0) < match.score) best.set(match.name, match);
+    return [...best.values()].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  }
+
+  /** 저장된 설정 본문(이름 = `config_id`). 없으면 {@link InputError}. */
+  getConfigBody(configId: string): unknown {
+    const stored = this.store.getConfig(configId);
+    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${configId}`, 'not_found', 'find_config로 이름을 찾는다');
+    return stored;
+  }
+
+  /** 끝나지 않은 작업을 취소한다. 작업이 없으면 {@link InputError}, 이미 끝났으면 `false`. */
+  cancelJob(id: string): boolean {
+    if (this.store.getJob(id) === undefined) throw new InputError(`작업이 없다: ${id}`, 'not_found');
+    return this.runner.cancel(id);
   }
 
   /** 끝난 작업의 결과 전체. 남긴 작업은 파일에서, 휘발 작업은 메모리에서 읽는다. 읽을 수 없으면 `undefined`. */
