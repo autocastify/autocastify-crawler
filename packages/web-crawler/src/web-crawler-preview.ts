@@ -17,6 +17,7 @@ import type {
   WebCrawlerConfig,
 } from './types/web-crawler.type.js';
 import { executeWebCrawler } from './web-crawler-runtime.js';
+import type { CrawlRequestGuard } from './core/web-crawler.class.js';
 
 /**
  * 시험 수집 상한.
@@ -119,6 +120,8 @@ export interface PreviewWebCrawlerOptions {
   args?: Record<string, unknown>;
   launcher?: BrowserLauncher;
   browserOptions?: BrowserOptions;
+  /** 요청마다 주소를 보는 가드 — `executeWebCrawler`의 `requestGuard`로 넘어간다. */
+  requestGuard?: CrawlRequestGuard;
   /**
    * 추출을 무엇이 하는가. 🔴 **기본은 `config`** — 안 고르면 지금과 완전히 같게 돈다.
    *
@@ -289,6 +292,7 @@ export async function previewWebCrawler({
   args,
   launcher = new PuppeteerBrowserLauncher(),
   browserOptions,
+  requestGuard,
   extractor = 'config',
 }: PreviewWebCrawlerOptions): Promise<PreviewResult> {
   const draft = applyPreviewLimits({ ...config, args });
@@ -300,6 +304,7 @@ export async function previewWebCrawler({
     config: draft,
     launcher,
     ...(browserOptions === undefined ? {} : { browserOptions }),
+    ...(requestGuard === undefined ? {} : { requestGuard }),
     onNavigation: (observation) => navigations.set(observation.dataKey, observation),
     extractor,
     ...(extractor === 'engine'

@@ -9,6 +9,7 @@ import {
   applyArgsToUrl,
   DefaultWebCrawlerResultTransformer,
   executeWebCrawler,
+  isSafeCrawlUrl,
   judgeCollections,
   payloadToCollections,
   PuppeteerBrowserLauncher,
@@ -164,7 +165,8 @@ export class JobRunner {
 
   constructor(private readonly options: JobRunnerOptions) {
     this.semaphore = new Semaphore(Math.max(1, options.maxParallel ?? DEFAULT_MAX_PARALLEL));
-    this.execute = options.execute ?? ((o) => executeWebCrawler(o));
+    // 🔴 설정은 AI 세션이 쓰므로 요청마다 주소를 본다(리다이렉트·하위 요청 포함) — 공개 주소는 그대로 지나고 사설·로컬은 `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK`가 있어야 열린다.
+    this.execute = options.execute ?? ((o) => executeWebCrawler({ ...o, requestGuard: (url) => isSafeCrawlUrl(url) }));
     this.log = options.log ?? ((m) => console.error(m));
     // 지난 실행이 비정상으로 끝나 남긴 임시 파일을 치운다.
     rmSync(join(options.dataDir, DATA_LAYOUT.tmp), { recursive: true, force: true });

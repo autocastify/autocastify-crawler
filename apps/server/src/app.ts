@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
-import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
+import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, isSafeCrawlUrl, previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
 import { DEFAULT_MAX_PARALLEL, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
@@ -92,6 +92,8 @@ export interface AppOptions {
   launcher?: BrowserLauncher;
   /** 프로필 세션이 안 쓰이면 스스로 닫는 시간(밀리초). 기본은 환경 변수 `CRAWLER_PROFILE_IDLE_MINUTES`, 없으면 10분. */
   profileIdleMs?: number;
+  /** 프로필 세션의 요청마다 주소를 거르는 판정. 기본은 `isSafeCrawlUrl`(시험이 바꿔 끼운다). */
+  profileIsSafe?: (url: string) => Promise<boolean>;
   log?: (message: string) => void;
 }
 
@@ -124,6 +126,7 @@ export class App {
       acquireProfile: (profile) => this.runner.acquireProfile(profile),
       ...(options.launcher === undefined ? {} : { launcher: options.launcher }),
       ...(options.profileIdleMs === undefined ? {} : { idleMs: options.profileIdleMs }),
+      ...(options.profileIsSafe === undefined ? {} : { isSafe: options.profileIsSafe }),
       ...(options.log === undefined ? {} : { log: options.log }),
     });
   }
@@ -167,7 +170,7 @@ export class App {
    * 저장된 설정으로 수집하는 {@link startSaved}와 다른 동작이다.
    */
   async tryCrawl(input: { config: unknown; args?: Record<string, unknown> }): Promise<PreviewResult & { suggestedValueShapes: Record<string, ReturnType<typeof inferValueShapesFromTable>> }> {
-    const preview = await previewWebCrawler({ config: this.parse(input.config), ...(input.args === undefined ? {} : { args: input.args }), browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') } });
+    const preview = await previewWebCrawler({ config: this.parse(input.config), ...(input.args === undefined ? {} : { args: input.args }), browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') }, requestGuard: (url) => isSafeCrawlUrl(url) });
     // 견본 행에서 뽑은 값 꼴 — 설정의 collectionConfigs[].valueShapes에 넣어 저장하면 수집마다 대조한다.
     return { ...preview, suggestedValueShapes: Object.fromEntries(preview.collections.map((c) => [c.dataKey, inferValueShapesFromTable(c.data)])) };
   }

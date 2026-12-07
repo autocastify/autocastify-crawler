@@ -153,7 +153,7 @@ describe('C7 프로필 잠금·이름·자동 닫기 (브라우저 대역)', () 
   /** 브라우저를 띄우지 않는 대역 — 잠금·이름·시간만 본다. */
   const fakeLauncher: BrowserLauncher = {
     launch: async () => ({
-      newPage: async () => ({ evaluate: async () => '', url: () => 'about:blank' }) as never,
+      newPage: async () => ({ evaluate: async () => '', url: () => 'about:blank', setRequestGuard: async () => undefined }) as never,
       close: async () => void (closed += 1),
     }),
   };
@@ -225,4 +225,111 @@ describe('C7 프로필 잠금·이름·자동 닫기 (브라우저 대역)', () 
     expect(await call('profile_open', { profile: 'busy' })).toMatchObject({ ok: true }); // 잠금이 풀렸다
     await client.close();
   });
+});
+
+describe('C7 프로필 세션 요청 가드 — 사설·로컬 주소로 가는 클릭·리다이렉트·하위 요청 (시험 사이트 둘·실제 Chrome, 허용 환경 변수 끔)', () => {
+  let open: Awaited<ReturnType<typeof startTestSite>>; // 공개 사이트 흉내 — 판정이 이 사이트만 연다
+  let internal: Awaited<ReturnType<typeof startTestSite>>; // 내부 서비스 흉내
+  let previous: string | undefined;
+  let dir: string;
+  let app: App;
+
+  beforeAll(async () => {
+    previous = process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK;
+    delete process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK;
+    open = await startTestSite();
+    internal = await startTestSite();
+  });
+  afterAll(async () => {
+    if (previous !== undefined) process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK = previous;
+    await Promise.all([open.close(), internal.close()]);
+  });
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'crawler-c7g-'));
+    const openPort = new URL(open.url).port;
+    app = new App({ dataDir: dir, env: {}, notify: async () => undefined, log: () => undefined, profileIsSafe: async (url) => /^https?:$/.test(new URL(url).protocol) && new URL(url).port === openPort });
+  });
+  afterEach(async () => {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const pageUrl = () => `${open.url}/links?to=${encodeURIComponent(internal.url)}`;
+
+  it('클릭한 링크·302 리다이렉트·새 탭이 내부 주소에 닿지 못하고 blocked로 알린다 — 내부 서비스는 한 번도 불리지 않는다', async () => {
+    const { client, call } = await connect(app);
+    const opened = await call('profile_open', { profile: 'guard', url: pageUrl() });
+    expect(opened.ok).toBe(true);
+    const id = opened.profile_session_id as string;
+
+    const link = await call('profile_act', { profile_session_id: id, act: 'click', selector: '#to-other' });
+    expect(link).toMatchObject({ ok: false, cause: 'blocked' });
+    expect(link.message).toContain(new URL(internal.url).origin);
+    expect(link.hint).toContain('사설·로컬 주소는 막혀 있다');
+
+    // 막힌 뒤에도 세션은 산다 — 되돌아와 다음 동작을 한다.
+    await call('profile_act', { profile_session_id: id, act: 'goto', url: pageUrl() });
+    expect(await call('profile_act', { profile_session_id: id, act: 'click', selector: '#to-redirect' })).toMatchObject({ ok: false, cause: 'blocked' });
+
+    await call('profile_act', { profile_session_id: id, act: 'goto', url: pageUrl() });
+    expect(await call('profile_act', { profile_session_id: id, act: 'click', selector: '#newtab' })).toMatchObject({ ok: false, cause: 'blocked' }); // 새 탭 링크도 같은 탭으로 가서 막힌다
+    await sleep(500);
+    expect(internal.secretHits()).toBe(0);
+    await call('profile_close', { profile_session_id: id });
+    await client.close();
+  }, 90_000);
+
+  it('페이지 안 fetch는 막힌다(제목 fetch-blocked) — 내부 서비스는 불리지 않는다', async () => {
+    const { client, call } = await connect(app);
+    const id = (await call('profile_open', { profile: 'guard2', url: pageUrl() })).profile_session_id as string;
+
+    const fetched = await call('profile_act', { profile_session_id: id, act: 'click', selector: '#do-fetch' });
+    expect(fetched.ok).toBe(true);
+    await sleep(500);
+    const read = await call('profile_act', { profile_session_id: id, act: 'read' });
+    expect(read.title).toBe('fetch-blocked');
+    expect(internal.secretHits()).toBe(0);
+    await call('profile_close', { profile_session_id: id });
+    await client.close();
+  }, 60_000);
+
+  it('처음 주소가 내부 주소면 열리지 않는다', async () => {
+    const { client, call } = await connect(app);
+    expect(await call('profile_open', { profile: 'guard3', url: `${internal.url}/secret` })).toMatchObject({ ok: false });
+    expect(internal.secretHits()).toBe(0);
+    await client.close();
+  });
+});
+
+describe('수집 작업 요청 가드 — 허용 환경 변수를 끄면 사설·로컬 주소 수집이 막힌다 (실제 Chrome)', () => {
+  let site: Awaited<ReturnType<typeof startTestSite>>;
+  let previous: string | undefined;
+  let dir: string;
+  let app: App;
+
+  beforeAll(async () => {
+    previous = process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK;
+    delete process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK;
+    site = await startTestSite();
+  });
+  afterAll(async () => {
+    if (previous !== undefined) process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK = previous;
+    await site.close();
+  });
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'crawler-c7h-'));
+    app = new App({ dataDir: dir, env: {}, notify: async () => undefined, log: () => undefined });
+  });
+  afterEach(async () => {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('collect가 사설 주소로 못 간다 — blocked로 실패하고 사이트는 한 번도 불리지 않는다', async () => {
+    app.saveConfig('a', { ...loginConfig(`${site.url}/`, 'guardc'), timeout: 10_000 });
+    const job = app.startSaved({ configName: 'a' });
+    await app.runner.idle();
+    expect(app.getJob(job.id)).toMatchObject({ state: 'failed', failureKind: 'blocked' });
+    expect(site.secretHits()).toBe(0);
+  }, 60_000);
 });

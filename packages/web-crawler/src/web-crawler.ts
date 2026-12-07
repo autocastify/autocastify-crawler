@@ -103,9 +103,10 @@ export const concurrencyCrawlPage = (
   extraExtractionProfileResolver?: ExtraExtractionProfileResolver,
   onNavigation?: NavigationObserver,
   webCrawlerExtractor?: WebCrawlerExtractor,
+  requestGuard?: CrawlRequestGuard,
 ): Promise<CollectionResult[]> => {
-  // ⚠️ **여기서는 요청 가드를 걸지 않는다.** 최상위 설정 주소는 사람이 넣은 것이고, 켜면
-  // 로컬 fixture 설정(`http://127.0.0.1:8899/...`)이 죽는다 — 가드는 후속 수집이 건다.
+  // ⚠️ **`requestGuard`를 안 넘기면 요청 가드를 걸지 않는다.** 최상위 설정 주소를 사람이 넣는 쪽은 켜면
+  // 로컬 fixture 설정(`http://127.0.0.1:8899/...`)이 죽는다 — 설정을 AI가 쓰는 서버만 넘긴다.
   const requiredWebCrawlerConfig = {
     ...webCrawlerConfig,
     maxConcurrency: webCrawlerConfig.maxConcurrency ?? WEB_CRAWLER_MAX_CONCURRENCY,
@@ -120,5 +121,6 @@ export const concurrencyCrawlPage = (
     extraExtractionProfileResolver,
     onNavigation,
     webCrawlerExtractor,
+    requestGuard,
   );
 };

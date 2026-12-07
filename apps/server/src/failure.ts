@@ -26,7 +26,7 @@ export class ShapeMismatchError extends Error {
 
 const CAPTCHA = /captcha|캡차|recaptcha|hcaptcha|turnstile|cf-mitigated|are you (a )?human|로봇이 아닙니다/i;
 const LOGIN = /login[_ -]?required|로그인이? 필요|sign[ -]?in required|\b401\b|unauthorized/i;
-const BLOCKED = /\b403\b|\b429\b|forbidden|access denied|ERR_BLOCKED|too many requests|차단|OUTBOUND_HOST_PAUSED|바깥 호스트 요청이 멈/i;
+const BLOCKED = /\b403\b|\b429\b|forbidden|access denied|ERR_BLOCKED|too many requests|차단|OUTBOUND_HOST_PAUSED|unsafe address|UNSAFE_REDIRECT|바깥 호스트 요청이 멈/i;
 const STRUCTURE = /SELECTOR_NOT_FOUND|CollectionSelector(NotFound|Invalid)Error|selector.*(not found|못 찾)|행이 0건|값 꼴/i;
 const TIMEOUT = /time(d)?[ -]?out|시간 ?초과|ETIMEDOUT|exceeded/i;
 const LOGIN_URL = /(^|[/.?=&_-])(log-?in|sign-?in|signin|auth|sso|account\/login)([/.?=&_-]|$)/i;

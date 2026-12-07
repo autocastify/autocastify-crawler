@@ -14,13 +14,18 @@ import type { AddressInfo } from 'node:net';
  *  - `/ad/hang.js`  8초 늦게 응답한다. 몇 번 요청됐는지 `adHits()`로 센다.
  *  - `/login`       로그인 폼(`#user`·`#pass`·`#go`). POST는 사용자 `tester`·비밀번호 `LOGIN_PASSWORD`면 **만료가 있는 쿠키 `auth=1`**(로그인 유지)을 심고 `/home`으로 보낸다. 틀리면 「로그인 실패」.
  *  - `/home`        쿠키 `auth=1`이 있으면 「환영 tester」와 상품 1행, 없으면 「로그인이 필요하다」(상품 없음).
+
+ *  - `/secret`      내부 서비스 흉내 — 불린 횟수를 `secretHits()`로 센다.
+ *  - `/links?to=U`  U(다른 사이트 주소)로 가는 링크 `#to-other`·새 탭 링크 `#newtab`·`/redir`로 가는 링크 `#to-redirect`·페이지 안 fetch 단추 `#do-fetch`(끝나면 제목이 `fetched`/`fetch-blocked`)가 있다.
+ *  - `/redir?to=U`  U로 302를 보낸다.
  * 수집기는 사설 주소 접속을 막으므로 시험은 `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK=true`를 준다.
  */
 /** 시험 사이트 로그인 비밀번호(시험용 가짜 값). 시험은 이 값이 출력·로그에 없는지 본다. */
 export const LOGIN_PASSWORD = 'pw-Zx9-secret-77';
 
-export async function startTestSite(): Promise<{ server: Server; url: string; adHits: () => number; close: () => Promise<void> }> {
+export async function startTestSite(): Promise<{ server: Server; url: string; adHits: () => number; secretHits: () => number; close: () => Promise<void> }> {
   let adHits = 0;
+  let secretHits = 0;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const hasLogin = /(^|;\s*)sid=ok(;|$)/.test(req.headers.cookie ?? '');
@@ -56,6 +61,19 @@ export async function startTestSite(): Promise<{ server: Server; url: string; ad
           : '<!doctype html><title>홈</title><p>로그인이 필요하다</p>',
       );
     }
+    if (url.pathname === '/secret') {
+      secretHits += 1;
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return void res.end('<!doctype html><title>내부</title><p>내부 서비스</p>');
+    }
+    if (url.pathname === '/redir') return void res.writeHead(302, { location: `${url.searchParams.get('to') ?? ''}/secret` }).end();
+    if (url.pathname === '/links') {
+      const to = url.searchParams.get('to') ?? '';
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return void res.end(
+        `<!doctype html><title>링크</title><a id="to-other" href="${to}/secret">내부로</a> <a id="newtab" target="_blank" href="${to}/secret">새 탭</a> <a id="to-redirect" href="/redir?to=${encodeURIComponent(to)}">리다이렉트</a> <button id="do-fetch" onclick="fetch('${to}/secret',{mode:'no-cors'}).then(()=>{document.title='fetched'},()=>{document.title='fetch-blocked'})">fetch</button>`,
+      );
+    }
     if (url.pathname === '/ad/hang.js') {
       adHits += 1;
       return void setTimeout(() => res.end('/* ad */'), 8000);
@@ -77,6 +95,7 @@ export async function startTestSite(): Promise<{ server: Server; url: string; ad
     server,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     adHits: () => adHits,
+    secretHits: () => secretHits,
     close: () => new Promise<void>((resolve) => (server.closeAllConnections(), server.close(() => resolve()))),
   };
 }

@@ -13,6 +13,7 @@ import { extractPageValues } from './core/page-extraction/page-extraction.js';
 import type { PageExtractionResult } from './core/page-extraction/page-extraction.js';
 import { applyArgsToUrl } from './utils/string.util.js';
 import type { ExtraExtractionProfileResolver } from './core/web-crawler-extra-collector.class.js';
+import type { CrawlRequestGuard } from './core/web-crawler.class.js';
 import { ExtractEngineExtractor } from './core/extract-engine-extractor.class.js';
 import type { ExtractionObserver, ExtractorKind } from './core/extract-engine-extractor.class.js';
 import type { WebCrawlerExtractor } from './core/web-crawler-extractor.class.js';
@@ -91,6 +92,11 @@ export interface ExecuteWebCrawlerOptions {
   baselineExtractor?: WebCrawlerExtractor;
   /** `ANDROID` 소스를 수집하는 구현. 없으면 `안드로이드 구현 없음`으로 실패한다. */
   androidDriver?: AndroidSourceDriver;
+  /**
+   * 브라우저 소스의 **요청마다** 주소를 보는 가드(리다이렉트·하위 요청 포함). 안 넘기면 지금과 같다(최상위 주소를 거르지 않는다).
+   * 🔴 설정을 AI가 쓰는 서버처럼 주소를 사람이 고르지 않는 쪽만 넘긴다 — 로컬 fixture 설정은 `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK`로 연다.
+   */
+  requestGuard?: CrawlRequestGuard;
 }
 
 /** 콘텐츠 분석 실행에 필요한 전송 계층 중립 입력이다. */
@@ -200,6 +206,7 @@ export async function executeWebCrawler({
   onExtraction,
   baselineExtractor,
   androidDriver,
+  requestGuard,
 }: ExecuteWebCrawlerOptions): Promise<CollectionResult[]> {
   const resolvedConfig = resolveWebCrawlerExecutionConfig(config);
 
@@ -226,6 +233,6 @@ export async function executeWebCrawler({
       : undefined;
 
   return withLaunchedBrowser(launcher, Object.keys(resolvedOptions).length > 0 ? resolvedOptions : undefined, (browser) =>
-    concurrencyCrawlPage(browser, resolvedConfig, extraExtractionProfileResolver, onNavigation, webCrawlerExtractor),
+    concurrencyCrawlPage(browser, resolvedConfig, extraExtractionProfileResolver, onNavigation, webCrawlerExtractor, requestGuard),
   );
 }

@@ -34,6 +34,8 @@ interface Session {
   page: CrawlerPage;
   release: () => void;
   timer: NodeJS.Timeout | undefined;
+  /** 요청 가드가 막은 요청 — 이동(문서)과 하위 요청(fetch·이미지 등)을 나눠 쌓고, 동작이 끝날 때마다 비운다. */
+  blocked: { navigations: string[]; subrequests: string[] };
 }
 
 export interface ProfileSessionsOptions {
@@ -43,6 +45,8 @@ export interface ProfileSessionsOptions {
   /** 같은 프로필을 수집이 쥐고 있으면 `undefined`, 아니면 놓는 함수를 돌려준다(수집 큐와 같은 잠금). */
   acquireProfile: (profile: string) => (() => void) | undefined;
   launcher?: BrowserLauncher;
+  /** 요청마다 주소가 열어도 되는지 본다. 기본은 `isSafeCrawlUrl`(공개 http·https 주소만 — `env`의 사설망 허용 스위치를 따른다). 시험이 바꿔 끼운다. */
+  isSafe?: (url: string) => Promise<boolean>;
   /** 안 쓰면 스스로 닫는 시간(밀리초). */
   idleMs?: number;
   log?: (message: string) => void;
@@ -68,9 +72,11 @@ export class ProfileSessions {
   private readonly sessions = new Map<string, Session>();
   private readonly launcher: BrowserLauncher;
   private readonly idleMs: number;
+  private readonly isSafe: (url: string) => Promise<boolean>;
 
   constructor(private readonly options: ProfileSessionsOptions) {
     this.launcher = options.launcher ?? new PuppeteerBrowserLauncher();
+    this.isSafe = options.isSafe ?? ((url) => isSafeCrawlUrl(url, options.env));
     this.idleMs = options.idleMs ?? parseProfileIdleMs(options.env.CRAWLER_PROFILE_IDLE_MINUTES);
   }
 
@@ -92,10 +98,26 @@ export class ProfileSessions {
       const headed = input.headed === true;
       browser = await this.launcher.launch({ userDataDir, headless: !headed, ...(headed ? { requireWindow: true } : {}) });
       const page = await browser.newPage();
-      const session: Session = { id: randomUUID(), profile, browser, page, release, timer: undefined };
+      const blocked: Session['blocked'] = { navigations: [], subrequests: [] };
+      // 🔴 첫 주소만이 아니라 요청마다 본다 — 클릭으로 연 링크·서버 리다이렉트·페이지 스크립트의 하위 요청이 사설·로컬 주소에 닿지 못하게.
+      await page.setRequestGuard(async (requestUrl, request) => {
+        const allowed = await this.isSafe(requestUrl);
+        if (!allowed) (request?.topLevel ?? true ? blocked.navigations : blocked.subrequests).push(requestUrl);
+        return allowed;
+      });
+      const session: Session = { id: randomUUID(), profile, browser, page, release, timer: undefined, blocked };
       this.sessions.set(session.id, session);
       this.touch(session);
-      if (input.url !== undefined) await this.go(page, input.url);
+      if (input.url !== undefined) {
+        try {
+          await this.go(page, input.url);
+          await this.keepInOneTab(page);
+        } catch (error) {
+          this.throwIfBlocked(session);
+          throw error;
+        }
+        this.throwIfBlocked(session);
+      }
       return { profile_session_id: session.id, profile, ...(await this.snapshot(page)), idle_close_minutes: this.idleMs / 60_000 };
     } catch (error) {
       // 반쯤 열린 세션을 남기지 않는다.
@@ -110,8 +132,53 @@ export class ProfileSessions {
   async act(sessionId: string, act: ProfileAct): Promise<Record<string, unknown>> {
     const session = this.get(sessionId);
     this.touch(session);
-    const { page } = session;
+    session.blocked.navigations.length = 0;
+    session.blocked.subrequests.length = 0;
     try {
+      await this.keepInOneTab(session.page);
+      const result = await this.perform(session.page, act);
+      // 🔴 이동이 막혔는데 동작이 「성공」으로 끝났어도(클릭이 이동만 시키고 끝남) 막힌 사실을 알린다.
+      this.throwIfBlocked(session);
+      // 페이지 스크립트의 하위 요청(fetch 등)이 막혔으면 실패는 아니지만 알린다 — 주소는 호스트만 낸다.
+      return session.blocked.subrequests.length === 0 ? result : { ...result, blocked_requests: [...new Set(session.blocked.subrequests.map(originOf))].slice(0, 5) };
+    } catch (error) {
+      this.throwIfBlocked(session);
+      if (error instanceof InputError) throw error;
+      throw new InputError(`동작에 실패했다(${act.act}): ${scrub(error)}`, 'invalid_config', '요소 선택자를 read로 다시 확인한다');
+    }
+  }
+
+  /**
+   * 🔴 새 탭·팝업을 같은 탭으로 돌린다 — 세션은 한 페이지만 쥐고 요청 가드도 그 페이지에만 걸리므로, 새 탭은 가드 밖에서 사설 주소에 닿을 수 있다.
+   * 링크·폼의 `target`을 클릭·제출 직전에 `_self`로 바꾸고 `window.open`은 `null`을 돌려주게 한다(문서마다 한 번, 동작 직전에 건다 — 최선의 방어이며 가드가 본 방어다).
+   */
+  private async keepInOneTab(page: CrawlerPage): Promise<void> {
+    await page
+      .evaluate(() => {
+        const w = window as unknown as { __oneTab?: boolean; open: unknown };
+        if (w.__oneTab) return;
+        w.__oneTab = true;
+        w.open = () => null;
+        const retarget = (event: Event) => {
+          const el = (event.target as Element | null)?.closest?.('a[target],area[target],form[target]');
+          if (el !== null && el !== undefined) el.setAttribute('target', '_self');
+        };
+        document.addEventListener('click', retarget, true);
+        document.addEventListener('submit', retarget, true);
+      })
+      .catch(() => undefined);
+  }
+
+  /** 막힌 이동이 있으면 `blocked`로 던진다 — 사설·로컬 주소로 가려던 이동이다. */
+  private throwIfBlocked(session: Session): void {
+    const [first] = session.blocked.navigations;
+    if (first === undefined) return;
+    session.blocked.navigations.length = 0;
+    throw new InputError(`사설·로컬 주소로 가는 이동을 막았다: ${originOf(first)}`, 'blocked', '사설·로컬 주소는 막혀 있다 — 공개 http·https 주소만 연다');
+  }
+
+  private async perform(page: CrawlerPage, act: ProfileAct): Promise<Record<string, unknown>> {
+    {
       switch (act.act) {
         case 'click': {
           if (act.text !== undefined) await page.clickByText(act.selector ?? 'body', act.text);
@@ -140,9 +207,6 @@ export class ProfileSessions {
         case 'read':
           return { act: 'read', ...(await this.read(page, act.selector)) };
       }
-    } catch (error) {
-      if (error instanceof InputError) throw error;
-      throw new InputError(`동작에 실패했다(${act.act}): ${scrub(error)}`, 'invalid_config', '요소 선택자를 read로 다시 확인한다');
     }
   }
 
@@ -183,7 +247,7 @@ export class ProfileSessions {
   }
 
   private async assertUrl(url: string): Promise<void> {
-    if (!(await isSafeCrawlUrl(url, this.options.env))) throw new InputError('열 수 없는 주소다(http·https 공개 주소만)', 'invalid_config', '사설·로컬 주소는 막혀 있다');
+    if (!(await this.isSafe(url))) throw new InputError('열 수 없는 주소다(http·https 공개 주소만)', 'invalid_config', '사설·로컬 주소는 막혀 있다');
   }
 
   private async go(page: CrawlerPage, url: string): Promise<void> {
@@ -256,6 +320,15 @@ export class ProfileSessions {
 }
 
 const headedHint = (headed: boolean | undefined) => (headed === true ? '창을 띄울 표시 장치가 없으면 headed 없이 연다' : 'Chrome이 깔려 있는지 확인한다');
+
+/** 주소에서 출처(스킴·호스트·포트)만 남긴다 — 경로·쿼리의 비밀이 로그·응답에 새지 않게. */
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '(알 수 없는 주소)';
+  }
+}
 
 /** 오류 문구에서 입력값이 새지 않게 줄인다 — 줄바꿈 뒤 호출 스택은 버린다. */
 function scrub(error: unknown): string {
