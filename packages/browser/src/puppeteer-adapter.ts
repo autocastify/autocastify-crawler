@@ -2,7 +2,7 @@
  * @author Seok Kyun. Choi.
  * @since 2026-07-14
  */
-import type { Browser, CDPSession, KeyInput, LaunchOptions, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
+import type { Browser, CDPSession, KeyInput, LaunchOptions, Page, PuppeteerLifeCycleEvent, Target } from 'puppeteer';
 import { OutboundRequestInterceptor, type InterceptorOptions } from './outbound-interceptor.js';
 import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from './constant.js';
 import { browserLaunchEnv, isDisplayLaunchFailure, shouldForceHeadless } from './display.js';
@@ -274,10 +274,26 @@ class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
 }
 
 class PuppeteerBrowserAdapter implements CrawlerBrowser {
+  /** `newPage()`가 페이지를 만드는 중인 횟수 — 그동안 생기는 타깃은 우리가 만든 것이다. */
+  private creating = 0;
+  private readonly managed = new WeakSet<Target>();
+
   constructor(
     private readonly browser: Browser,
     private readonly interceptorOptions: InterceptorOptions = {},
-  ) {}
+    private readonly blockPopups = false,
+  ) {
+    if (blockPopups) {
+      // 🔴 우리가 만들지 않은 페이지(팝업·`window.open`·`target=_blank`)는 곧바로 닫는다 — 요청 가드가 안 걸린 페이지가 사설 주소에 닿지 못하게.
+      browser.on('targetcreated', (target) => {
+        if (target.type() !== 'page' || this.creating > 0 || this.managed.has(target)) return;
+        void target
+          .page()
+          .then((page) => page?.close())
+          .catch(() => undefined);
+      });
+    }
+  }
 
   async close(): Promise<void> {
     await this.browser.close();
@@ -289,9 +305,23 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
   }
 
   async newPage(): Promise<CrawlerPage> {
-    const page = new PuppeteerPageAdapter(await this.browser.newPage(), this.interceptorOptions);
-    await page.installOutboundGate();
-    return page;
+    this.creating += 1;
+    try {
+      const raw = await this.browser.newPage();
+      this.managed.add(raw.target());
+      const page = new PuppeteerPageAdapter(raw, this.interceptorOptions);
+      await page.installOutboundGate();
+      if (this.blockPopups) {
+        // 문서 스크립트보다 먼저 건다 — 페이지 스크립트가 먼저 돌아도 새 창을 못 연다. 서비스 워커는 가드 밖에서 요청을 보낼 수 있어 우회한다.
+        await raw.evaluateOnNewDocument(() => {
+          (window as unknown as { open: unknown }).open = () => null;
+        });
+        await raw.setBypassServiceWorker(true);
+      }
+      return page;
+    } finally {
+      this.creating -= 1;
+    }
   }
 }
 
@@ -320,7 +350,7 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
   const puppeteer = await getPuppeteer(useStealth);
 
   const customLaunchOptions = Object.fromEntries(
-    Object.entries(launchOptions ?? {}).filter(([key]) => key !== 'useStealth' && key !== 'requireWindow' && key !== 'blockThirdParty' && key !== 'extraBlockHosts'),
+    Object.entries(launchOptions ?? {}).filter(([key]) => key !== 'useStealth' && key !== 'requireWindow' && key !== 'blockThirdParty' && key !== 'blockPopups' && key !== 'extraBlockHosts'),
   ) as LaunchOptions;
   const args = customLaunchOptions.args ?? [];
   const requireWindow = launchOptions?.requireWindow ?? false;
@@ -371,10 +401,14 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
 
   console.info('Browser instance created successfully');
 
-  return new PuppeteerBrowserAdapter(browserInstance, {
-    ...(launchOptions?.blockThirdParty === undefined ? {} : { blockThirdParty: launchOptions.blockThirdParty }),
-    ...(launchOptions?.extraBlockHosts === undefined ? {} : { extraBlockHosts: launchOptions.extraBlockHosts }),
-  });
+  return new PuppeteerBrowserAdapter(
+    browserInstance,
+    {
+      ...(launchOptions?.blockThirdParty === undefined ? {} : { blockThirdParty: launchOptions.blockThirdParty }),
+      ...(launchOptions?.extraBlockHosts === undefined ? {} : { extraBlockHosts: launchOptions.extraBlockHosts }),
+    },
+    launchOptions?.blockPopups === true,
+  );
 };
 
 /** Puppeteer 구현을 브라우저 중립 실행 계약에 연결한다. */

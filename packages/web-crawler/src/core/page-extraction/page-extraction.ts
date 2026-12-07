@@ -247,7 +247,7 @@ class UnsafePageError extends Error {
 /** 열기 전 주소 검사. 위반이면 {@link UnsafePageError}. 주소 형식 오류도 같은 취급이다. */
 const assertOpenable = async (url: string): Promise<void> => {
   try {
-    await assertSafeCrawlUrl(url);
+    await assertSafeCrawlUrl(url, process.env, { allowUnresolved: true });
   } catch (error) {
     throw new UnsafePageError(url, error instanceof Error ? error.message : String(error));
   }

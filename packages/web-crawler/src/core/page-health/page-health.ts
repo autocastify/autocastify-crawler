@@ -77,7 +77,7 @@ export const checkPageHealth = async (
   url: string,
   options: CheckPageHealthOptions = {},
 ): Promise<PageHealthResult> => {
-  await assertSafeCrawlUrl(url);
+  await assertSafeCrawlUrl(url, process.env, { allowUnresolved: true });
   const timeout = options.timeoutMs ?? PAGE_DEFAULT_TIMEOUT;
   const startedAt = Date.now();
   const page = await newPage({ browser, timeout });

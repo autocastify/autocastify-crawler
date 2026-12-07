@@ -70,7 +70,7 @@ export const analyzePageContent = async (
   deps: AnalyzePageContentDependencies,
 ): Promise<PageContentAnalysisResult> => {
   requireAiClient(deps.aiClient);
-  await assertSafeCrawlUrl(url);
+  await assertSafeCrawlUrl(url, process.env, { allowUnresolved: true });
   const timeout = deps.timeoutMs ?? 20_000;
   const page = await browser.newPage();
   try {

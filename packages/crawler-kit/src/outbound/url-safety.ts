@@ -35,7 +35,11 @@ export const allowsPrivateNetwork = (env: NodeJS.ProcessEnv = process.env): bool
   env[ALLOW_PRIVATE_NETWORK_ENV] === 'true';
 
 /** HTTP·HTTPS만 허용하고 loopback·사설·link-local 주소를 차단한다. 위반 시 예외를 던진다. */
-export const assertSafeCrawlUrl = async (value: string, env: NodeJS.ProcessEnv = process.env): Promise<void> => {
+export const assertSafeCrawlUrl = async (
+  value: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { readonly allowUnresolved?: boolean } = {},
+): Promise<void> => {
   const url = new URL(value);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Only HTTP and HTTPS URLs are allowed');
   if (url.username || url.password) throw new Error('URL credentials are not allowed');
@@ -54,22 +58,20 @@ export const assertSafeCrawlUrl = async (value: string, env: NodeJS.ProcessEnv =
   }
 
   /**
-   * 🔴 **이름이 해석되지 않는 것은 보안 문제가 아니다.** 막아야 하는 것은 *닿을 수 있는* 사설
-   * 주소이고, 해석이 안 되면 애초에 아무 데도 닿지 않는다 — 그때는 그대로 두고 실제 요청이
-   * 자연스럽게 실패하게 한다.
+   * 🔴 **이름이 해석되지 않으면 기본은 막는다(fail-closed).** 검사 때 풀리지 않던 이름이 브라우저의 요청 때는 풀려 사설 주소로 가는 길이 있다
+   * (DNS 응답 지연·실패 뒤 재시도, 브라우저 자체 리졸버). 요청 가드(`isSafeCrawlUrl`)는 이 경로를 그대로 쓴다.
    *
-   * 조회 실패를 "안전하지 않음"으로 처리했더니 **DNS가 잠깐 흔들리는 것만으로 후속 수집 전체가
-   * `UNSAFE_URL`로 조용히 멈췄다**(테스트가 잡았다, 2026-09-06). 그 코드는 사실도 아니고,
-   * 사람이 원인을 보안으로 오해하게 만든다.
+   * 다만 **요청 직전 사전 점검처럼 뒤에 요청 가드가 다시 보는 호출처**는 `allowUnresolved`로 통과시킬 수 있다 — DNS가 잠깐 흔들릴 때 보안 오류가 아니라
+   * 실제 이동 실패로 보이게 하려는 것이다(2026-09-06, 후속 수집이 `UNSAFE_URL`로 멈춘 사례).
    *
-   * ⚠️ **DNS 리바인딩은 여기서 막지 못한다.** 검사 시점과 요청 시점 사이에 이름이 사설 주소로
-   * 바뀌는 경우다 — 요청 단계 가드가 막는다(`WebCrawler`의 `requestGuard`).
+   * ⚠️ **DNS 리바인딩은 여기서 막지 못한다.** 검사 시점과 요청 시점 사이에 이름이 사설 주소로 바뀌는 경우다 — 연결 고정(`resolveSafeCrawlAddress`)이 막는다.
    */
   let addresses: readonly { readonly address: string }[];
   try {
     addresses = await lookup(hostname, { all: true });
   } catch {
-    return;
+    if (options.allowUnresolved === true) return;
+    throw new Error('Host name could not be resolved');
   }
 
   if (addresses.some(({ address }) => isPrivateAddress(address))) {
@@ -122,21 +124,10 @@ export const resolveSafeCrawlAddress = async (
   }
 };
 
-/** 루프백·사설·링크로컬·고유 로컬(ULA)·CGNAT·벤치마크·멀티캐스트·미지정 주소인가(IPv4 매핑 IPv6 포함). */
-export const isPrivateAddress = (address: string): boolean => {
-  const lower = address.toLowerCase().replace(/^\[|\]$/g, '');
-  if (lower === '::1' || lower === '::' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower)) return true;
-  // IPv4 매핑 IPv6 — 점 표기(::ffff:127.0.0.1)와 16진 표기(::ffff:7f00:1) 둘 다 IPv4로 풀어 본다.
-  let v4 = lower;
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (hex) {
-    const high = parseInt(hex[1], 16);
-    const low = parseInt(hex[2], 16);
-    v4 = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-  } else v4 = lower.replace(/^::ffff:/, '');
-  const ipv4 = v4.split('.').map(Number);
-  if (ipv4.length !== 4 || ipv4.some(Number.isNaN)) return false;
-  const [a, b] = ipv4;
+/** IPv4 점 표기(`a.b.c.d`)가 내부 대역인가. 점 네 칸이 아니면 `false`다. */
+const isPrivateIPv4 = (parts: readonly number[]): boolean => {
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = parts;
   return (
     a === 0 ||
     a === 10 ||
@@ -148,4 +139,53 @@ export const isPrivateAddress = (address: string): boolean => {
     (a === 198 && (b === 18 || b === 19)) ||
     a >= 224
   );
+};
+
+/** IPv6 주소를 16비트 8칸으로 푼다(`::` 생략·끝의 점 표기 IPv4 포함). 못 풀면 `undefined`다. */
+const parseIPv6 = (text: string): number[] | undefined => {
+  let value = text;
+  const tail = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(value);
+  if (tail) {
+    const octets = tail[2].split('.').map(Number);
+    if (octets.length !== 4 || octets.some((n) => n > 255)) return undefined;
+    value = `${tail[1]}${((octets[0] << 8) | octets[1]).toString(16)}:${((octets[2] << 8) | octets[3]).toString(16)}`;
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) return undefined;
+  const toGroups = (part: string): number[] | undefined => {
+    if (part === '') return [];
+    const groups = part.split(':');
+    if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return undefined;
+    return groups.map((g) => parseInt(g, 16));
+  };
+  const head = toGroups(halves[0]);
+  const rest = halves.length === 2 ? toGroups(halves[1]) : [];
+  if (head === undefined || rest === undefined) return undefined;
+  if (halves.length === 1) return head.length === 8 ? head : undefined;
+  const fill = 8 - head.length - rest.length;
+  return fill < 1 ? undefined : [...head, ...new Array<number>(fill).fill(0), ...rest];
+};
+
+const v4Of = (high: number, low: number): number[] => [high >> 8, high & 255, low >> 8, low & 255];
+
+/**
+ * 루프백·사설·링크로컬·고유 로컬(ULA)·CGNAT·벤치마크·멀티캐스트·미지정·문서용 주소인가.
+ *
+ * 🔴 IPv6는 **안에 IPv4를 담는 형식을 모두 꺼내 IPv4 판정에 넣는다** — IPv4 매핑(`::ffff:a.b.c.d`)·IPv4 호환(`::a.b.c.d`)·NAT64(`64:ff9b::/96`)·6to4(`2002::/16`).
+ * 하나라도 빠지면 `::7f00:1`처럼 쓴 루프백이 공개 주소로 통과한다. 풀 수 없는 IPv6는 내부로 본다(모르면 막는다).
+ */
+export const isPrivateAddress = (address: string): boolean => {
+  const lower = address.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!lower.includes(':')) return isPrivateIPv4(lower.split('.').map(Number));
+  const g = parseIPv6(lower);
+  if (g === undefined) return true;
+  const zeros = (from: number, to: number): boolean => g.slice(from, to).every((x) => x === 0);
+  if (zeros(0, 8) || (zeros(0, 7) && g[7] === 1)) return true; // `::`·`::1`
+  if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00) return true; // ULA·링크로컬·멀티캐스트
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 문서용
+  if (zeros(0, 5) && g[5] === 0xffff) return isPrivateIPv4(v4Of(g[6], g[7])); // IPv4 매핑
+  if (zeros(0, 6)) return isPrivateIPv4(v4Of(g[6], g[7])); // IPv4 호환
+  if (g[0] === 0x64 && g[1] === 0xff9b) return g[2] !== 0 || !zeros(2, 6) ? true : isPrivateIPv4(v4Of(g[6], g[7])); // NAT64(`/96` 밖의 지역 사용 대역은 막는다)
+  if (g[0] === 0x2002) return isPrivateIPv4(v4Of(g[1], g[2])); // 6to4
+  return false;
 };

@@ -234,7 +234,7 @@ export class ArticleProfileDiscoveryService {
   }
 
   private async assertSafeUrl(value: string): Promise<void> {
-    await assertSafeCrawlUrl(value);
+    await assertSafeCrawlUrl(value, process.env, { allowUnresolved: true });
   }
 
   private async isSafeUrl(value: string): Promise<boolean> {

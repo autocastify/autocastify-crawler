@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { PuppeteerBrowserLauncher } from '@autocast/web-crawler';
 import type { BrowserLauncher } from '@autocast/browser';
 import { App } from '../src/app.js';
 import type { CrawlExecutor } from '../src/job-runner.js';
@@ -275,6 +276,28 @@ describe('C7 프로필 세션 요청 가드 — 사설·로컬 주소로 가는 
     expect(await call('profile_act', { profile_session_id: id, act: 'click', selector: '#newtab' })).toMatchObject({ ok: false, cause: 'blocked' }); // 새 탭 링크도 같은 탭으로 가서 막힌다
     await sleep(500);
     expect(internal.secretHits()).toBe(0);
+    await call('profile_close', { profile_session_id: id });
+    await client.close();
+  }, 90_000);
+
+  it('페이지 스크립트가 window.open으로 새 창을 열어도, 브라우저가 만들지 않은 페이지를 만들어도 내부 서비스는 불리지 않는다', async () => {
+    const { client, call } = await connect(app);
+    const id = (await call('profile_open', { profile: 'guard3', url: pageUrl() })).profile_session_id as string;
+    await call('profile_act', { profile_session_id: id, act: 'click', selector: '#open-popup' });
+    await sleep(800);
+    expect(internal.secretHits()).toBe(0);
+
+    // 문서 스크립트가 아니라 브라우저가 직접 만든 새 페이지(우리가 만들지 않은 타깃)는 곧바로 닫힌다.
+    const browser = await new PuppeteerBrowserLauncher().launch({ headless: true, blockPopups: true });
+    try {
+      const page = (await browser.newPage()).rawPage() as { browser(): { newPage(): Promise<{ isClosed(): boolean; goto(url: string): Promise<unknown> }>; pages(): Promise<unknown[]> } };
+      const stray = await page.browser().newPage();
+      await stray.goto(`${internal.url}/secret`).catch(() => undefined);
+      await sleep(500);
+      expect(stray.isClosed()).toBe(true);
+    } finally {
+      await browser.close();
+    }
     await call('profile_close', { profile_session_id: id });
     await client.close();
   }, 90_000);

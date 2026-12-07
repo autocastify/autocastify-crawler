@@ -96,7 +96,7 @@ export class ProfileSessions {
       const userDataDir = resolveProfileDir(this.options.dataDir, profile);
       mkdirSync(userDataDir, { recursive: true });
       const headed = input.headed === true;
-      browser = await this.launcher.launch({ userDataDir, headless: !headed, ...(headed ? { requireWindow: true } : {}) });
+      browser = await this.launcher.launch({ userDataDir, headless: !headed, blockPopups: true, ...(headed ? { requireWindow: true } : {}) });
       const page = await browser.newPage();
       const blocked: Session['blocked'] = { navigations: [], subrequests: [] };
       // 🔴 첫 주소만이 아니라 요청마다 본다 — 클릭으로 연 링크·서버 리다이렉트·페이지 스크립트의 하위 요청이 사설·로컬 주소에 닿지 못하게.

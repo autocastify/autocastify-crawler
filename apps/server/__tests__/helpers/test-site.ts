@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net';
  *  - `/home`        쿠키 `auth=1`이 있으면 「환영 tester」와 상품 1행, 없으면 「로그인이 필요하다」(상품 없음).
 
  *  - `/secret`      내부 서비스 흉내 — 불린 횟수를 `secretHits()`로 센다.
- *  - `/links?to=U`  U(다른 사이트 주소)로 가는 링크 `#to-other`·새 탭 링크 `#newtab`·`/redir`로 가는 링크 `#to-redirect`·페이지 안 fetch 단추 `#do-fetch`(끝나면 제목이 `fetched`/`fetch-blocked`)가 있다.
+ *  - `/links?to=U`  U(다른 사이트 주소)로 가는 링크 `#to-other`·새 탭 링크 `#newtab`·`/redir`로 가는 링크 `#to-redirect`·`window.open`으로 내부 주소를 여는 단추 `#open-popup`·페이지 안 fetch 단추 `#do-fetch`(끝나면 제목이 `fetched`/`fetch-blocked`)가 있다.
  *  - `/redir?to=U`  U로 302를 보낸다.
  * 수집기는 사설 주소 접속을 막으므로 시험은 `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK=true`를 준다.
  */
@@ -71,7 +71,7 @@ export async function startTestSite(): Promise<{ server: Server; url: string; ad
       const to = url.searchParams.get('to') ?? '';
       res.setHeader('content-type', 'text/html; charset=utf-8');
       return void res.end(
-        `<!doctype html><title>링크</title><a id="to-other" href="${to}/secret">내부로</a> <a id="newtab" target="_blank" href="${to}/secret">새 탭</a> <a id="to-redirect" href="/redir?to=${encodeURIComponent(to)}">리다이렉트</a> <button id="do-fetch" onclick="fetch('${to}/secret',{mode:'no-cors'}).then(()=>{document.title='fetched'},()=>{document.title='fetch-blocked'})">fetch</button>`,
+        `<!doctype html><title>링크</title><a id="to-other" href="${to}/secret">내부로</a> <a id="newtab" target="_blank" href="${to}/secret">새 탭</a> <a id="to-redirect" href="/redir?to=${encodeURIComponent(to)}">리다이렉트</a> <button id="open-popup" onclick="window.open('${to}/secret')">popup</button> <button id="do-fetch" onclick="fetch('${to}/secret',{mode:'no-cors'}).then(()=>{document.title='fetched'},()=>{document.title='fetch-blocked'})">fetch</button>`,
       );
     }
     if (url.pathname === '/ad/hang.js') {

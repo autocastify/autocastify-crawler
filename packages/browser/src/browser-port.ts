@@ -24,6 +24,13 @@ export interface BrowserOptions {
   blockThirdParty?: boolean;
   /** 기본 차단 목록에 더할 호스트(`host` 또는 `host/경로`). */
   extraBlockHosts?: string[];
+  /**
+   * 새 창·탭(팝업)을 브라우저 단에서 막는다 — `newPage()`로 만든 페이지 외의 페이지는 만들어지는 즉시 닫고, 서비스 워커는 우회하며,
+   * `window.open`은 문서 스크립트보다 먼저 `null`을 돌려주게 한다.
+   *
+   * 🔴 **요청 가드는 `newPage()`로 만든 페이지에만 걸린다.** 사람이 조작하는 프로필 브라우저는 페이지 스크립트가 새 창을 열어 가드 없는 페이지를 만들 수 있어 켠다. 기본은 끔(수집은 팝업을 쓰는 사이트가 있다).
+   */
+  blockPopups?: boolean;
 }
 
 /** 요소 대기에 사용하는 브라우저 중립 옵션이다. */
