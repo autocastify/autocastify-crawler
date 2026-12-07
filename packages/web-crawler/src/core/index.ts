@@ -11,6 +11,8 @@ export * from './page-extraction/page-extraction.js';
 export * from './page-health/page-health.js';
 export * from './web-crawler-result-transformer.class.js';
 export * from './result-quality.js';
+export * from './value-shape.js';
+export * from './human-browser.js';
 export * from './web-crawler-extra-collector.class.js';
 export * from './extract-engine-extractor.class.js';
 export * from './web-crawler-macro.class.js';

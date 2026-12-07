@@ -16,3 +16,5 @@ export * from './profile-choice.js';
 export * from './puppeteer-adapter.js';
 export * from './user-data-dir.js';
 export * from './visibility.js';
+export * from './third-party-block.js';
+export type { InterceptorOptions } from './outbound-interceptor.js';

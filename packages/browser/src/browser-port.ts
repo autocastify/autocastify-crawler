@@ -20,6 +20,10 @@ export interface BrowserOptions {
    * 열리는 것이 실측됐다(kr.investing.com, 2026-09-06).
    */
   useStealth?: boolean;
+  /** 광고·추적 호스트의 하위 요청을 막는다(기본 켬). 수집에 필요 없고 시간 초과를 부른다. 최상위 이동은 막지 않는다. */
+  blockThirdParty?: boolean;
+  /** 기본 차단 목록에 더할 호스트(`host` 또는 `host/경로`). */
+  extraBlockHosts?: string[];
 }
 
 /** 요소 대기에 사용하는 브라우저 중립 옵션이다. */

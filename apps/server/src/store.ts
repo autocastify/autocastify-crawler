@@ -18,6 +18,8 @@ export interface JobRecord {
   createdAt: string;
   finishedAt: string | null;
   error: string | null;
+  /** 실패의 까닭(`blocked`·`captcha`·`login-required`·`structure-changed`·`timeout`·`error`). 실패가 아니면 `null`. */
+  failureKind: string | null;
   /** 끝난 작업의 작은 요약(JSON 문자열) — 행 수 + 앞 몇 행 + 결과 파일 경로. 휘발 작업은 DB에 남기지 않아 `null`이다. */
   summary: string | null;
   /** 결과를 남기는 작업인가. `false`면 휘발 — 결과·받은 파일이 메모리·임시 폴더에만 있다. */
@@ -36,6 +38,7 @@ interface JobRow {
   created_at: string;
   finished_at: string | null;
   error: string | null;
+  failure_kind: string | null;
   summary: string | null;
   persist: number;
   expires_at: string | null;
@@ -51,6 +54,7 @@ function toRecord(row: JobRow): JobRecord {
     createdAt: row.created_at,
     finishedAt: row.finished_at,
     error: row.error,
+    failureKind: row.failure_kind,
     summary: row.summary,
     persist: row.persist === 1,
     expiresAt: row.expires_at,
@@ -74,6 +78,7 @@ export class Store {
     `);
     // 먼저 만든 데이터 폴더도 열리게 새 칸을 덧붙인다.
     const columns = (this.db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map((c) => c.name);
+    if (!columns.includes('failure_kind')) this.db.exec('ALTER TABLE jobs ADD COLUMN failure_kind TEXT');
     if (!columns.includes('persist')) this.db.exec('ALTER TABLE jobs ADD COLUMN persist INTEGER NOT NULL DEFAULT 1');
     if (!columns.includes('expires_at')) this.db.exec('ALTER TABLE jobs ADD COLUMN expires_at TEXT');
     if (!columns.includes('purged')) this.db.exec('ALTER TABLE jobs ADD COLUMN purged INTEGER NOT NULL DEFAULT 0');
@@ -107,7 +112,7 @@ export class Store {
     this.db
       .prepare(`INSERT INTO jobs (id, state, title, config_name, created_at, persist) VALUES (?, 'queued', ?, ?, ?, ?)`)
       .run(job.id, job.title, job.configName, createdAt, job.persist ? 1 : 0);
-    return { ...job, state: 'queued', createdAt, finishedAt: null, error: null, summary: null, expiresAt: null, purged: false };
+    return { ...job, state: 'queued', createdAt, finishedAt: null, error: null, failureKind: null, summary: null, expiresAt: null, purged: false };
   }
 
   markRunning(id: string): void {
@@ -115,9 +120,9 @@ export class Store {
   }
 
   /** 작업을 끝낸다. `summary`는 남기는 작업만 준다(휘발이면 `undefined` — DB에 결과를 쓰지 않는다). */
-  finishJob(id: string, result: { error: string } | { summary?: unknown; expiresAt?: string | null }): void {
+  finishJob(id: string, result: { error: string; failureKind?: string } | { summary?: unknown; expiresAt?: string | null }): void {
     const finishedAt = new Date().toISOString();
-    if ('error' in result) this.db.prepare(`UPDATE jobs SET state='failed', error=?, finished_at=? WHERE id=?`).run(result.error, finishedAt, id);
+    if ('error' in result) this.db.prepare(`UPDATE jobs SET state='failed', error=?, failure_kind=?, finished_at=? WHERE id=?`).run(result.error, result.failureKind ?? 'error', finishedAt, id);
     else
       this.db
         .prepare(`UPDATE jobs SET state='done', summary=?, expires_at=?, finished_at=? WHERE id=?`)

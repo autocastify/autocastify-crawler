@@ -26,6 +26,8 @@ const browserOptionsSchema = z
     headless: z.union([z.boolean(), z.literal('shell')]).optional(),
     userDataDir: z.string().optional(),
     useStealth: z.boolean().optional(),
+    blockThirdParty: z.boolean().optional(),
+    extraBlockHosts: z.array(z.string()).optional(),
   })
   .nullable()
   .optional();
@@ -203,6 +205,12 @@ const collectionConfigSchema = z.object({
   paginationSpec: paginationSpecSchema.optional(),
   filterSpecs: z.array(filterSpecSchema).optional(),
   macroSpecs: z.array(macroSpecSchema).optional(),
+  valueShapes: z
+    .record(
+      z.string(),
+      z.object({ kind: z.enum(['text', 'number', 'date', 'url']), minLength: z.number().int().min(0), maxLength: z.number().int().min(0), maxEmptyRatio: z.number().min(0).max(1) }),
+    )
+    .optional(),
   quality: z
     .object({
       minRows: z.number().int().nonnegative().optional(),
@@ -276,6 +284,10 @@ export const webCrawlerConfigRequestSchema = z.object({
   maxConcurrency: z.number().min(1),
   resultRetentionDays: z.number().int().min(0).optional(),
   saveResult: z.boolean().optional(),
+  /** 값 꼴 검사(기본 켬). */
+  shapeCheck: z.boolean().optional(),
+  /** 사람 브라우저 길 표시. */
+  humanBrowser: z.boolean().optional(),
   /** 못 찾은 실패를 추출 분석으로 넘길지. 생략하면 넘긴다. */
   reanalysisOnFailure: z.boolean().optional(),
   /** 직전 성공 결과와 같으면 저장을 건너뛸지. 생략하면 건너뛴다. */

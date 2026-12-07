@@ -9,13 +9,17 @@ import {
   applyArgsToUrl,
   DefaultWebCrawlerResultTransformer,
   executeWebCrawler,
+  judgeCollections,
+  payloadToCollections,
   PuppeteerBrowserLauncher,
   type BrowserLauncher,
   type BrowserOptions,
   type CollectionResult,
+  type NavigationObservation,
   type WebCrawlerConfig,
 } from '@autocast/web-crawler';
 import { DATA_LAYOUT, resolveProfileDir } from './data-dir.js';
+import { classifyFailure, ShapeMismatchError, type FailureKind } from './failure.js';
 import { downloadFiles, downloadKeys, type DownloadedFile, type ProfileCookie } from './file-download.js';
 import type { Notifier } from './notify.js';
 import type { JobRecord, Store } from './store.js';
@@ -61,7 +65,7 @@ export interface FullResult {
 }
 
 /** 수집을 돌리는 함수다. `launcher`를 주면 그것으로 브라우저를 띄운다(파일 받기가 닫기 전에 쿠키를 읽으려고 감싼 것). */
-export type CrawlExecutor = (options: { config: WebCrawlerConfig; browserOptions: BrowserOptions; launcher?: BrowserLauncher }) => Promise<CollectionResult[]>;
+export type CrawlExecutor = (options: { config: WebCrawlerConfig; browserOptions: BrowserOptions; launcher?: BrowserLauncher; onNavigation?: (observation: NavigationObservation) => void }) => Promise<CollectionResult[]>;
 
 /**
  * 브라우저를 닫기 직전에 그 브라우저가 쥔 쿠키를 모아 두는 launcher다.
@@ -93,7 +97,40 @@ export interface JobRunnerOptions {
   notify: Notifier;
   /** 시험에서 바꿔 끼운다. 기본은 `executeWebCrawler`. */
   execute?: CrawlExecutor;
+  /** 동시에 도는 수집 수 상한. 기본 {@link DEFAULT_MAX_PARALLEL}. */
+  maxParallel?: number;
   log?: (message: string) => void;
+}
+
+/**
+ * 동시에 도는 수집 수의 기본 상한이다. Chrome 하나가 메모리 300~500MB를 쓰므로 일반 PC에서 부담 없는 3으로 둔다 — 설정(`CRAWLER_MAX_PARALLEL`)으로 바꾼다.
+ * 같은 프로필 이름의 수집은 이 상한과 상관없이 언제나 차례로 돈다(프로필 폴더를 Chrome 둘이 못 쓴다).
+ */
+export const DEFAULT_MAX_PARALLEL = 3;
+
+/** 동시 실행 수를 막는 간단한 세마포어다. */
+class Semaphore {
+  private active = 0;
+  private readonly waiters: (() => void)[] = [];
+  constructor(private readonly limit: number) {}
+
+  async run<T>(work: () => Promise<T>): Promise<T> {
+    if (this.active >= this.limit) await new Promise<void>((resolve) => this.waiters.push(resolve));
+    else this.active += 1;
+    try {
+      return await work();
+    } finally {
+      const next = this.waiters.shift();
+      if (next === undefined) this.active -= 1;
+      else next();
+    }
+  }
+}
+
+/** 같은 로그인 프로필을 가리키는 이름이다. 프로필을 정하지 않은(임시) 설정은 `null`. */
+function profileName(config: WebCrawlerConfig): string | null {
+  const requested = config.browserOptions?.userDataDir;
+  return requested ? resolveProfileDir('', requested) : null;
 }
 
 function clip(value: unknown): unknown {
@@ -102,18 +139,23 @@ function clip(value: unknown): unknown {
 
 /**
  * 수집을 **언제나 작업으로** 돈다 — 60초를 넘길 수 있어 호출자는 작업 id만 받고, 끝·실패는 알림(`notify`)으로 알린다.
- * 같은 Chrome 프로필을 나눠 쓰므로 작업은 한 번에 하나씩 차례로 돈다.
+ * 🔴 **프로필 단위로 돈다** — 같은 이름의 로그인 프로필(`browserOptions.userDataDir`)을 쓰는 작업은 차례로, 프로필 이름이 다르거나 없는(임시 프로필) 작업은 겹쳐 돈다.
+ * 겹쳐 도는 수는 `maxParallel`(기본 {@link DEFAULT_MAX_PARALLEL})까지다.
  *
  * 🔴 **기본은 휘발이다.** 결과는 메모리에 {@link VOLATILE_TTL_MS}만 두고 DB·파일에 쓰지 않으며, 받은 파일은 임시 폴더에 받아 수집이 끝나면 지운다.
  * 호출 인자 `save`나 설정 `saveResult`를 켜면 결과 파일·받은 파일을 데이터 폴더에 남기고 `resultRetentionDays`(0=영구, 생략={@link DEFAULT_RETENTION_DAYS}일)를 따른다.
  */
 export class JobRunner {
-  private tail: Promise<void> = Promise.resolve();
+  /** 프로필 이름 → 그 프로필의 마지막 작업. 같은 프로필의 다음 작업은 이것이 끝난 뒤에 돈다. */
+  private readonly chains = new Map<string, Promise<void>>();
+  private readonly pending = new Set<Promise<void>>();
+  private readonly semaphore: Semaphore;
   private readonly execute: CrawlExecutor;
   private readonly log: (message: string) => void;
   private readonly volatile = new Map<string, { full: FullResult; summary: JobSummary; until: number }>();
 
   constructor(private readonly options: JobRunnerOptions) {
+    this.semaphore = new Semaphore(Math.max(1, options.maxParallel ?? DEFAULT_MAX_PARALLEL));
     this.execute = options.execute ?? ((o) => executeWebCrawler(o));
     this.log = options.log ?? ((m) => console.error(m));
     // 지난 실행이 비정상으로 끝나 남긴 임시 파일을 치운다.
@@ -125,13 +167,22 @@ export class JobRunner {
     const config: WebCrawlerConfig = { ...input.config, args: { ...input.config.args, ...input.args } };
     const persist = input.save ?? config.saveResult ?? false;
     const job = this.options.store.insertJob({ id: randomUUID(), title: config.title, configName: input.configName ?? null, persist });
-    this.tail = this.tail.then(() => this.run(job.id, config, persist)).catch(() => undefined);
+    const profile = profileName(config);
+    // 같은 프로필의 앞 작업이 끝나길 먼저 기다리고, 그다음 동시 실행 자리를 얻는다 — 기다리는 작업이 자리를 쥐지 않게.
+    const previous = profile === null ? Promise.resolve() : (this.chains.get(profile) ?? Promise.resolve());
+    const task: Promise<void> = previous.then(() => this.semaphore.run(() => this.run(job.id, config, persist))).catch(() => undefined);
+    if (profile !== null) {
+      this.chains.set(profile, task);
+      void task.then(() => this.chains.get(profile) === task && this.chains.delete(profile));
+    }
+    this.pending.add(task);
+    void task.then(() => this.pending.delete(task));
     return job;
   }
 
   /** 지금까지 등록된 작업이 모두 끝나길 기다린다(시험·종료용). */
   async idle(): Promise<void> {
-    await this.tail;
+    while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
   }
 
   /** 휘발 작업의 결과(메모리). 시간이 지났거나 서버가 다시 떴으면 `undefined`. */
@@ -156,39 +207,84 @@ export class JobRunner {
   }
 
   private async run(id: string, config: WebCrawlerConfig, persist: boolean): Promise<void> {
-    const { store, dataDir, notify } = this.options;
+    const { store, dataDir } = this.options;
     // 휘발이면 임시 폴더에 받고 끝에 지운다. 저장이면 데이터 폴더 아래 보존 기간 동안 둔다.
     const filesDir = join(dataDir, persist ? DATA_LAYOUT.downloads : DATA_LAYOUT.tmp, id);
     store.markRunning(id);
+    const observations: NavigationObservation[] = [];
     try {
-      const profileDir = resolveProfileDir(dataDir, config.browserOptions?.userDataDir);
+      // 프로필 이름이 있으면 데이터 폴더 아래 그 프로필을, 없으면 프로필을 정하지 않아 빈 임시 프로필로 뜬다(다른 수집과 겹쳐 돌 수 있다).
+      const requested = config.browserOptions?.userDataDir;
+      const browserOptions: BrowserOptions = profileName(config) === null ? {} : { userDataDir: resolveProfileDir(dataDir, requested) };
       const capturing = downloadKeys(config).size > 0 ? new CookieCapturingLauncher() : undefined;
-      const results = await this.execute({ config, browserOptions: { userDataDir: profileDir }, ...(capturing === undefined ? {} : { launcher: capturing }) });
+      const results = await this.execute({ config, browserOptions, onNavigation: (o) => observations.push(o), ...(capturing === undefined ? {} : { launcher: capturing }) });
+      this.judge(config, results);
       const files = await this.download(config, results, filesDir, capturing?.cookies ?? []);
-      const full = this.toFull(id, config, results, files);
-      const summary = this.summarize(full, persist);
-      if (persist) {
-        const dir = join(dataDir, DATA_LAYOUT.results);
-        mkdirSync(dir, { recursive: true });
-        const file = join(dir, `${id}.json`);
-        writeFileSync(file, JSON.stringify(full));
-        summary.file = file;
-        const days = config.resultRetentionDays ?? DEFAULT_RETENTION_DAYS;
-        store.finishJob(id, { summary, expiresAt: days === 0 ? null : new Date(Date.now() + days * DAY_MS).toISOString() });
-      } else {
-        this.volatile.set(id, { full, summary, until: Date.now() + VOLATILE_TTL_MS });
-        store.finishJob(id, {});
-      }
-      await notify({ title: `수집 끝: ${config.title}`, body: `${summary.totalRowCount}행 — 작업 ${id}`, level: 'info' });
+      await this.complete(id, config, persist, results, files);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.log(`수집 실패 ${id}: ${message}`);
-      store.finishJob(id, { error: message });
+      await this.fail(id, config, error, observations);
       rmSync(filesDir, { recursive: true, force: true });
-      await notify({ title: `수집 실패: ${config.title}`, body: `${message} — 작업 ${id}`, level: 'error' });
     } finally {
       if (!persist) rmSync(filesDir, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * 🔴 0행이거나 값 꼴이 견본과 어긋난 수집은 성공이 아니다 — {@link ShapeMismatchError}로 실패시킨다.
+   * 값 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행은 끌 수 없다).
+   */
+  private judge(config: WebCrawlerConfig, results: CollectionResult[]): void {
+    const problems = judgeCollections(results, config.collectionConfigs, config.shapeCheck ?? true);
+    if (problems.length > 0) throw new ShapeMismatchError(problems);
+  }
+
+  /** 끝난 수집의 결과를 만들어 남기거나(저장) 메모리에 두고(휘발) 알린다. */
+  private async complete(id: string, config: WebCrawlerConfig, persist: boolean, results: CollectionResult[], files: DownloadedFile[]): Promise<void> {
+    const { store, dataDir } = this.options;
+    const full = this.toFull(id, config, results, files);
+    const summary = this.summarize(full, persist);
+    if (persist) {
+      const dir = join(dataDir, DATA_LAYOUT.results);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `${id}.json`);
+      writeFileSync(file, JSON.stringify(full));
+      summary.file = file;
+      const days = config.resultRetentionDays ?? DEFAULT_RETENTION_DAYS;
+      store.finishJob(id, { summary, expiresAt: days === 0 ? null : new Date(Date.now() + days * DAY_MS).toISOString() });
+    } else {
+      this.volatile.set(id, { full, summary, until: Date.now() + VOLATILE_TTL_MS });
+      store.finishJob(id, {});
+    }
+    await this.options.notify({ title: `수집 끝: ${config.title}`, body: `${summary.totalRowCount}행 — 작업 ${id}`, level: 'info' });
+  }
+
+  /** 실패를 까닭과 함께 남기고 알린다. */
+  private async fail(id: string, config: WebCrawlerConfig, error: unknown, observations: readonly NavigationObservation[] = []): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    const kind: FailureKind = classifyFailure(error, observations);
+    this.log(`수집 실패 ${id} [${kind}]: ${message}`);
+    this.options.store.finishJob(id, { error: message, failureKind: kind });
+    await this.options.notify({ title: `수집 실패(${kind}): ${config.title}`, body: `${message} — 작업 ${id}`, level: 'error' });
+  }
+
+  /**
+   * 🔴 사람 브라우저 길 — 사람 브라우저에서 추출 스크립트로 모은 JSON(`payload`)을 받아 서버 수집과 **같은 꼴 검사·다듬기·결과 만들기**를 태운다.
+   * 브라우저를 띄우지 않으므로 바로 끝나고(done·failed) 작업 기록을 돌려준다. 0행·꼴 어긋남은 서버 수집처럼 실패다.
+   */
+  async ingest(input: { config: WebCrawlerConfig; payload: unknown; configName?: string; save?: boolean }): Promise<JobRecord> {
+    const { config } = input;
+    const persist = input.save ?? config.saveResult ?? false;
+    // 모양이 틀린 JSON은 작업을 만들기 전에 던진다(호출자가 입력 오류로 읽는다).
+    const results = payloadToCollections(config, input.payload);
+    const job = this.options.store.insertJob({ id: randomUUID(), title: config.title, configName: input.configName ?? null, persist });
+    this.options.store.markRunning(job.id);
+    try {
+      this.judge(config, results);
+      await this.complete(job.id, config, persist, results, []);
+    } catch (error) {
+      await this.fail(job.id, config, error);
+    }
+    return this.options.store.getJob(job.id) ?? job;
   }
 
   private async download(config: WebCrawlerConfig, results: CollectionResult[], dir: string, cookies: ProfileCookie[]): Promise<DownloadedFile[]> {

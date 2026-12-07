@@ -114,6 +114,17 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
     return send(res, 202, { id: app.startSaved({ ...body, configName: body.configName }).id });
   }
 
+  // 사람 브라우저 길 — 추출 스크립트를 내주고, 그 JSON을 받아 같은 검사를 태운다.
+  if (path === '/v1/crawls/extract-script' && method === 'POST') {
+    const body = (await readBody(req)) as { configName?: string; config?: unknown };
+    return send(res, 200, app.extractScript({ ...(body.configName === undefined ? {} : { configName: body.configName }), ...(body.config === undefined ? {} : { config: body.config }) }));
+  }
+  if (path === '/v1/crawls/import' && method === 'POST') {
+    const body = (await readBody(req)) as { configName?: string; config?: unknown; payload?: unknown; save?: boolean };
+    const view = await app.importRows({ ...(body.configName === undefined ? {} : { configName: body.configName }), ...(body.config === undefined ? {} : { config: body.config }), payload: body.payload, ...(body.save === undefined ? {} : { save: body.save }) });
+    return send(res, view.state === 'done' ? 200 : 422, view);
+  }
+
   const job = /^\/v1\/crawls\/([^/]+)(\/result)?$/.exec(path);
   if (job && method === 'GET') {
     const view = app.getJob(decodeURIComponent(job[1]));

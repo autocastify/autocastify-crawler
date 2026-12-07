@@ -5,9 +5,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
-import { previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
+import { buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
-import { JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
+import { DEFAULT_MAX_PARALLEL, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
 import { createNotifier, type Notifier } from './notify.js';
 import { Store, type JobRecord } from './store.js';
@@ -27,6 +27,12 @@ export class PrefixedEnvSecretResolver implements SecretResolver {
   }
 }
 
+/** `CRAWLER_MAX_PARALLEL` 값을 읽는다 — 양의 정수만 받고 아니면 기본값이다. */
+function parseMaxParallel(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 ? n : DEFAULT_MAX_PARALLEL;
+}
+
 /** 작업 상태 응답이다 — 요약은 JSON으로 풀어 싣는다. */
 export interface JobView {
   id: string;
@@ -36,6 +42,8 @@ export interface JobView {
   createdAt: string;
   finishedAt: string | null;
   error: string | null;
+  /** 실패의 까닭 — `blocked`·`captcha`·`login-required`·`structure-changed`·`timeout`·`error`. 실패가 아니면 `null`. */
+  failureKind: string | null;
   summary: JobSummary | null;
   /** 결과를 남기는 작업인가. `false`면 휘발 — 결과는 메모리에 잠깐만 있다. */
   persisted: boolean;
@@ -61,6 +69,8 @@ export interface AppOptions {
   dataDir?: string;
   notify?: Notifier;
   execute?: CrawlExecutor;
+  /** 동시에 도는 수집 수 상한. 기본은 환경 변수 `CRAWLER_MAX_PARALLEL`, 없으면 3. */
+  maxParallel?: number;
   log?: (message: string) => void;
 }
 
@@ -80,6 +90,7 @@ export class App {
       dataDir: this.dataDir,
       notify: options.notify ?? createNotifier(env, options.log),
       ...(options.execute === undefined ? {} : { execute: options.execute }),
+      maxParallel: options.maxParallel ?? parseMaxParallel(env.CRAWLER_MAX_PARALLEL),
       ...(options.log === undefined ? {} : { log: options.log }),
     });
     setDefaultSecretResolver(new PrefixedEnvSecretResolver(env));
@@ -121,8 +132,50 @@ export class App {
    * 🔴 저장 전 시험 수집(`crawl_try`) — 설정 본문으로 지금 돌려 결과를 바로 돌려준다. 아무것도 저장하지 않고 상한이 걸린다(첫 몇 쪽·50행·60초).
    * 저장된 설정으로 수집하는 {@link startSaved}와 다른 동작이다.
    */
-  async tryCrawl(input: { config: unknown; args?: Record<string, unknown> }): Promise<PreviewResult> {
-    return previewWebCrawler({ config: this.parse(input.config), ...(input.args === undefined ? {} : { args: input.args }), browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') } });
+  async tryCrawl(input: { config: unknown; args?: Record<string, unknown> }): Promise<PreviewResult & { suggestedValueShapes: Record<string, ReturnType<typeof inferValueShapesFromTable>> }> {
+    const preview = await previewWebCrawler({ config: this.parse(input.config), ...(input.args === undefined ? {} : { args: input.args }), browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') } });
+    // 견본 행에서 뽑은 값 꼴 — 설정의 collectionConfigs[].valueShapes에 넣어 저장하면 수집마다 대조한다.
+    return { ...preview, suggestedValueShapes: Object.fromEntries(preview.collections.map((c) => [c.dataKey, inferValueShapesFromTable(c.data)])) };
+  }
+
+  /**
+   * 🔴 사람 브라우저 길 1 — 저장된 설정(또는 설정 본문)에서 **페이지 안에서 한 번 돌리면 행 전부를 JSON으로 내는 스크립트**를 만들어 준다.
+   * 사람 브라우저(클로드 크롬 등)가 이미 로그인·펼치기를 끝낸 페이지에서 돌린 결과 JSON을 {@link importRows}로 돌려보낸다.
+   */
+  extractScript(input: { configName?: string; config?: unknown }): { script: string; humanBrowser: boolean; url: string; collections: string[] } {
+    const config = this.configFor(input);
+    return { script: buildExtractionScript(config), humanBrowser: config.humanBrowser === true, url: config.url, collections: config.collectionConfigs.map((c) => c.dataKey) };
+  }
+
+  /**
+   * 🔴 사람 브라우저 길 2 — 추출 스크립트가 낸 JSON을 받아 서버 수집과 같은 꼴 검사·다듬기를 태운다. 바로 끝난 작업을 돌려준다(done·failed).
+   * 0행·값 꼴 어긋남은 실패(`structure-changed`)다. 결과는 작업 결과 읽기 동작으로 읽는다.
+   */
+  async importRows(input: { configName?: string; config?: unknown; payload: unknown; save?: boolean }): Promise<JobView> {
+    const config = this.configFor(input);
+    let payload = input.payload;
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload) as unknown;
+      } catch {
+        throw new InputError('추출 JSON을 읽을 수 없다(JSON 글이 아니다)');
+      }
+    }
+    try {
+      const job = await this.runner.ingest({ config, payload, ...(input.configName === undefined ? {} : { configName: input.configName }), ...(input.save === undefined ? {} : { save: input.save }) });
+      return toView(job, this.runner.getVolatile(job.id));
+    } catch (error) {
+      if (error instanceof HumanBrowserPayloadError) throw new InputError(error.message);
+      throw error;
+    }
+  }
+
+  private configFor(input: { configName?: string; config?: unknown }): WebCrawlerConfig {
+    if (input.config !== undefined) return this.parse(input.config);
+    if (input.configName === undefined) throw new InputError('configName이나 config가 필요하다');
+    const stored = this.store.getConfig(input.configName);
+    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${input.configName}`);
+    return this.parse(stored);
   }
 
   /** 주소·호스트·낱말로 맞는 저장 설정을 찾는다. 모델을 부르지 않는다. 없으면 빈 목록. */

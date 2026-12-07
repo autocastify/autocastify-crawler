@@ -38,6 +38,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 |---|---|---|
 | `CRAWLER_DATA_DIR` | 데이터 폴더. SQLite(`crawler.db`)·Chrome 프로필(`profiles/`)·결과 파일(`results/`)·내려받은 파일은 **이 폴더 아래에만** 둔다 | `HIVE_APP_DATA`가 있으면 그 아래 `crawler`, 없으면 OS 사용자 데이터 폴더(리눅스 `~/.local/share/autocastify-crawler`, 맥 `~/Library/Application Support/autocastify-crawler`, 윈도우 `%APPDATA%\autocastify-crawler`) |
 | `AUTOCAST_EXTRACT_CORPUS_DIR`·`AUTOCAST_OUTBOUND_PAUSES_FILE`·`AUTOCAST_OUTBOUND_HOSTS_FILE` | 추출 계획 폴더·외부 접속 관문 파일 둘. **서버는 값이 없으면 데이터 폴더 아래(`extract-corpus/`·`outbound/pauses.json`·`outbound/hosts.json`)로 채운다.** 값을 주면 그것이 이긴다(autocastify가 관문 파일을 따로 준다) | 데이터 폴더 아래 |
+| `CRAWLER_MAX_PARALLEL` | 겹쳐 도는 수집 수 상한(같은 프로필 이름은 상관없이 차례) | `3` |
 | `CRAWLER_PORT` | HTTP 포트 | `HIVE_APP_PORT`, 없으면 `4810` |
 | `HIVE_APP_API`·`HIVE_APP_TOKEN` | 있으면 수집 끝·실패를 `POST {HIVE_APP_API}/v1/notify`로 알린다(Bearer). 하이브 밖에서는 알림을 생략한다 | 없음 |
 | `CRAWLER_SECRET_*` | 설정(매크로)이 이름으로 꺼내 쓰는 비밀값. **이 접두어가 붙은 환경 변수만** 내준다 — 다른 환경 변수는 설정이 읽지 못한다 | 없음 |
@@ -51,8 +52,39 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 **저장된 설정으로 수집(`saved`)과 저장 전 시험 수집(`try`)은 다른 동작이다.**
 
 - `try` — 설정 본문을 지금 돌려 결과를 바로 돌려준다. 아무것도 저장하지 않고 상한(후속 쪽 2·행 50·60초)이 걸린다.
-- `saved` — 저장된 설정 **이름** + 주소 인자(`args`)·검색어(`query`, 주소 템플릿의 `${query}`)로 수집한다. 60초를 넘길 수 있어 **언제나 작업**으로 돈다 — 작업 id를 바로 돌려주고, 끝·실패는 하이브 알림으로 가며, 결과는 따로 읽는다. 작업은 한 번에 하나씩 차례로 돈다(Chrome 프로필을 나눠 쓴다).
+- `saved` — 저장된 설정 **이름** + 주소 인자(`args`)·검색어(`query`, 주소 템플릿의 `${query}`)로 수집한다. 60초를 넘길 수 있어 **언제나 작업**으로 돈다 — 작업 id를 바로 돌려주고, 끝·실패는 하이브 알림으로 가며, 결과는 따로 읽는다. 작업은 **프로필 단위로** 돈다 — 같은 로그인 프로필 이름(`browserOptions.userDataDir`)은 차례로, 이름이 다르거나 없는(임시 프로필) 작업은 겹쳐 돈다(아래 「동시 수집」).
 - 설정 찾기 — 주소(`url`)·호스트(`host`)·낱말(`word`)로 저장된 설정을 찾는다. 모델을 부르지 않는다. 주소가 설정의 주소 템플릿에 맞으면 3점, 같은 호스트 2점, 낱말이 이름·제목·주소에 있으면 1점이고 높은 순이다. 맞는 것이 없으면 「없음」.
+
+### 동시 수집 — 프로필 단위 큐
+
+- 같은 프로필 이름의 수집은 **언제나 차례로** 돈다(Chrome 둘이 한 프로필 폴더를 못 쓴다). 프로필 이름이 다르거나 **이름이 없는(임시 프로필) 수집은 겹쳐** 돈다 — 이름이 없으면 빈 임시 프로필로 뜨므로 로그인은 남지 않는다. 로그인을 지킬 설정은 프로필 이름을 준다.
+- 겹쳐 도는 수의 상한은 `CRAWLER_MAX_PARALLEL`이다. **기본 3** — Chrome 하나가 메모리 300~500MB를 쓰므로 일반 PC에서 부담 없는 값이다(근거: 추정, 기기에 맞게 조정).
+
+### 까닭 있는 실패 · 값 꼴 검사
+
+실패한 작업은 `failureKind`로 까닭을 낸다(알림 제목에도 붙는다).
+
+| 까닭 | 뜻 |
+|---|---|
+| `blocked` | 사이트가 막았다(403·429·봇 차단) |
+| `captcha` | 캡차·도전 화면 |
+| `login-required` | 로그인이 필요하다(로그인 화면으로 튕긴 것 포함) |
+| `structure-changed` | 선택자를 못 찾았다 · **0행** · **값 꼴이 견본과 다르다** |
+| `timeout` | 시간 초과 |
+| `error` | 그 밖의 오류 |
+
+🔴 **0행·꼴 어긋남은 성공이 아니다.** 꼴 검사는 설정의 `collectionConfigs[].valueShapes`(칸별 종류 text·number·date·url, 글자 수 범위, 빈 값 비율 상한)를 수집마다 대조한다. 값은 **설정을 만들 때 본 견본 행**에서 뽑는다 — 시험 수집(`crawl_try`) 응답의 `suggestedValueShapes`를 설정에 넣어 저장한다. 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행 실패는 끌 수 없다). 값의 30%를 넘게 어긋나야 실패다.
+
+### 사람 브라우저 길
+
+로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 등)에서 쓴다. 설정에 `humanBrowser: true`로 표시한다.
+
+1. `crawler_extract_script`(HTTP `POST /v1/crawls/extract-script` `{configName}`) — 설정의 선택자로 **페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 내는 스크립트**를 준다. 사람 브라우저에서 그 페이지를 연 채 평가한다. 매크로·페이지네이션은 돌지 않고, 외부 요청·저장도 없다.
+2. `crawler_rows_import`(HTTP `POST /v1/crawls/import` `{configName, payload}`) — 그 JSON을 받아 서버 수집과 같은 값 꼴 검사·다듬기(`converter`)를 태운다. 바로 끝난 작업(done·failed)을 돌려주고, 결과는 `crawler_job_result`로 읽는다.
+
+### 제3자 요청 차단
+
+광고·추적 호스트(doubleclick·googletagmanager·analytics 등 목록은 `packages/browser/src/third-party-block.ts`)로 가는 **하위 요청**은 기본으로 막는다 — 수집에 필요 없는데 응답이 늦어 시간 초과를 부른다. 최상위 이동은 막지 않는다. 설정 `browserOptions.blockThirdParty: false`로 끄고, `browserOptions.extraBlockHosts`로 호스트를 더한다.
 
 ### 기본 휘발 · 저장 · 보존
 
@@ -86,7 +118,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 ### MCP 도구
 
-`crawler_config_list` · `crawler_config_find` · `crawler_config_save`(쓰기) · `crawler_crawl_try` · `crawler_crawl_saved`(쓰기) · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 둘을 표시한다.
+`crawler_config_list` · `crawler_config_find` · `crawler_config_save`(쓰기) · `crawler_crawl_try` · `crawler_crawl_saved`(쓰기) · `crawler_extract_script` · `crawler_rows_import`(쓰기) · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 셋을 표시한다.
 
 ## 하이브 앱으로 설치
 

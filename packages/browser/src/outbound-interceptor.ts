@@ -4,6 +4,15 @@
  */
 import { currentOutboundUsage, OutboundHostPausedError, getOutboundGate, runWithOutboundUsage, type OutboundGate, type OutboundTicket } from '@autocast/crawler-kit';
 import type { RequestGuard } from './browser-port.js';
+import { isThirdPartyTrackerUrl } from './third-party-block.js';
+
+/** 인터셉터 선택지. */
+export interface InterceptorOptions {
+  /** 광고·추적 호스트의 하위 요청을 막는다. 기본 켬. */
+  blockThirdParty?: boolean;
+  /** 기본 목록에 더할 차단 호스트(`host` 또는 `host/경로`). */
+  extraBlockHosts?: readonly string[];
+}
 
 /** 인터셉터가 다루는 요청의 최소 모양이다(puppeteer `HTTPRequest`의 부분집합). */
 export interface InterceptedRequest {
@@ -29,7 +38,13 @@ export class OutboundRequestInterceptor {
    */
   private readonly scope = currentOutboundUsage();
 
-  constructor(private readonly gate: () => OutboundGate = getOutboundGate) {}
+  constructor(
+    private readonly gate: () => OutboundGate = getOutboundGate,
+    private readonly options: InterceptorOptions = {},
+  ) {}
+
+  /** 막은 제3자 요청 수 — 시험·진단용. */
+  blockedThirdParty = 0;
 
   private begin(url: string, subrequest: boolean): Promise<OutboundTicket | undefined> {
     const scope = this.scope;
@@ -58,6 +73,10 @@ export class OutboundRequestInterceptor {
   async onRequest(request: InterceptedRequest, topLevel: boolean = request.resourceType() === 'document'): Promise<void> {
     try {
       const url = request.url();
+      if (!topLevel && (this.options.blockThirdParty ?? true) && isThirdPartyTrackerUrl(url, this.options.extraBlockHosts)) {
+        this.blockedThirdParty += 1;
+        return await request.abort('blockedbyclient');
+      }
       if (this.guard && !(await this.guard(url, { topLevel }))) return await request.abort('blockedbyclient');
       if (COUNTED_TYPES.has(request.resourceType())) {
         const ticket = await this.begin(url, !topLevel);

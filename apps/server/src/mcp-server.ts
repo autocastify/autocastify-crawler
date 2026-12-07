@@ -16,7 +16,7 @@ function fail(error: unknown) {
 }
 
 /** 쓰기 동작의 이름이다 — `hive-app.json`의 `actions_write`와 같아야 한다(시험이 대조한다). */
-export const WRITE_TOOLS = ['crawler_config_save', 'crawler_crawl_saved'] as const;
+export const WRITE_TOOLS = ['crawler_config_save', 'crawler_crawl_saved', 'crawler_rows_import'] as const;
 
 /**
  * 수집 도구를 노출하는 MCP 서버를 만든다.
@@ -29,7 +29,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
     { name: 'autocast-crawler', version: '1.0.0' },
     {
       instructions:
-        '웹 수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: crawler_config_find로 맞는 설정을 찾고(없으면 crawler_crawl_try로 시험한 뒤 crawler_config_save로 저장) → crawler_crawl_saved(작업 id를 바로 돌려줌, 끝나면 알림, 기본 휘발) → crawler_job_status로 상태 → crawler_job_result로 행 수·앞 행·결과 파일 경로.',
+        '웹 수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: crawler_config_find로 맞는 설정을 찾고(없으면 crawler_crawl_try로 시험한 뒤 crawler_config_save로 저장) → crawler_crawl_saved(작업 id를 바로 돌려줌, 끝나면 알림, 기본 휘발) → crawler_job_status로 상태(실패면 failureKind가 까닭) → crawler_job_result로 행 수·앞 행·결과 파일 경로. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 crawler_extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 crawler_rows_import로 돌려보낸다.',
     },
   );
 
@@ -113,6 +113,43 @@ export function createCrawlerMcpServer(app: App): McpServer {
         const job = app.startSaved(input);
         return { jobId: job.id, state: job.state, persisted: job.persisted };
       }),
+  );
+
+  server.registerTool(
+    'crawler_extract_script',
+    {
+      annotations: { readOnlyHint: true },
+      title: '사람 브라우저용 추출 스크립트',
+      description:
+        '🔴 사람 브라우저 길 1 — 저장된 설정(configName)이나 설정 본문(config)의 선택자로, 페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 돌려주는 스크립트를 낸다. 로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 등)에서 그 페이지를 연 채 script를 평가하고(JS 실행), 결과 글을 crawler_rows_import에 넘긴다. 매크로·페이지네이션은 돌지 않는다(사람이 보고 있는 그 페이지만). 외부 요청·저장은 없다.',
+      inputSchema: { configName: z.string().optional(), config: z.record(z.string(), z.unknown()).optional() },
+    },
+    async (input) => guard(() => app.extractScript(input)),
+  );
+
+  server.registerTool(
+    'crawler_rows_import',
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      title: '사람 브라우저가 모은 행 받기',
+      description:
+        '🔴 사람 브라우저 길 2 — crawler_extract_script의 스크립트가 낸 JSON(글이나 객체)을 받아 서버 수집과 같은 값 꼴 검사·다듬기(converter)를 태운다. 바로 끝난 작업(done·failed)을 돌려준다 — 0행·값 꼴 어긋남은 failed(failureKind structure-changed)다. 결과는 crawler_job_result로 읽는다. 기본은 휘발, save로 남긴다.',
+      inputSchema: {
+        configName: z.string().optional(),
+        config: z.record(z.string(), z.unknown()).optional(),
+        payload: z.union([z.string(), z.record(z.string(), z.unknown())]).describe('추출 스크립트가 낸 JSON'),
+        save: z.boolean().optional(),
+      },
+    },
+    async (input) => {
+      try {
+        const job = await app.importRows(input);
+        return json({ jobId: job.id, state: job.state, failureKind: job.failureKind, error: job.error, persisted: job.persisted, totalRowCount: job.summary?.totalRowCount ?? null });
+      } catch (error) {
+        if (error instanceof InputError) return fail(error);
+        throw error;
+      }
+    },
   );
 
   server.registerTool(

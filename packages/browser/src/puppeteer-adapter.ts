@@ -3,7 +3,7 @@
  * @since 2026-07-14
  */
 import type { Browser, CDPSession, KeyInput, LaunchOptions, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
-import { OutboundRequestInterceptor } from './outbound-interceptor.js';
+import { OutboundRequestInterceptor, type InterceptorOptions } from './outbound-interceptor.js';
 import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from './constant.js';
 import { browserLaunchEnv, isDisplayLaunchFailure, shouldForceHeadless } from './display.js';
 import type {
@@ -32,9 +32,14 @@ interface PuppeteerLauncher {
 class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
   private responseStatus: number | null = null;
 
-  private readonly interceptor = new OutboundRequestInterceptor();
+  private readonly interceptor: OutboundRequestInterceptor;
 
-  constructor(private readonly page: Page) {}
+  constructor(
+    private readonly page: Page,
+    interceptorOptions: InterceptorOptions = {},
+  ) {
+    this.interceptor = new OutboundRequestInterceptor(undefined, interceptorOptions);
+  }
 
   /** 모든 페이지의 요청이 바깥 호스트 관문을 지나게 한다 — 페이지를 만들 때 한 번 부른다. */
   async installOutboundGate(): Promise<void> {
@@ -269,7 +274,10 @@ class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
 }
 
 class PuppeteerBrowserAdapter implements CrawlerBrowser {
-  constructor(private readonly browser: Browser) {}
+  constructor(
+    private readonly browser: Browser,
+    private readonly interceptorOptions: InterceptorOptions = {},
+  ) {}
 
   async close(): Promise<void> {
     await this.browser.close();
@@ -281,7 +289,7 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
   }
 
   async newPage(): Promise<CrawlerPage> {
-    const page = new PuppeteerPageAdapter(await this.browser.newPage());
+    const page = new PuppeteerPageAdapter(await this.browser.newPage(), this.interceptorOptions);
     await page.installOutboundGate();
     return page;
   }
@@ -312,7 +320,7 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
   const puppeteer = await getPuppeteer(useStealth);
 
   const customLaunchOptions = Object.fromEntries(
-    Object.entries(launchOptions ?? {}).filter(([key]) => key !== 'useStealth' && key !== 'requireWindow'),
+    Object.entries(launchOptions ?? {}).filter(([key]) => key !== 'useStealth' && key !== 'requireWindow' && key !== 'blockThirdParty' && key !== 'extraBlockHosts'),
   ) as LaunchOptions;
   const args = customLaunchOptions.args ?? [];
   const requireWindow = launchOptions?.requireWindow ?? false;
@@ -363,7 +371,10 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
 
   console.info('Browser instance created successfully');
 
-  return new PuppeteerBrowserAdapter(browserInstance);
+  return new PuppeteerBrowserAdapter(browserInstance, {
+    ...(launchOptions?.blockThirdParty === undefined ? {} : { blockThirdParty: launchOptions.blockThirdParty }),
+    ...(launchOptions?.extraBlockHosts === undefined ? {} : { extraBlockHosts: launchOptions.extraBlockHosts }),
+  });
 };
 
 /** Puppeteer 구현을 브라우저 중립 실행 계약에 연결한다. */

@@ -5,5 +5,5 @@
   "contract": 1,
   "run": ["scripts/hive-app.sh"],
   "permissions": ["notify"],
-  "actions_write": ["crawler_config_save", "crawler_crawl_saved"]
+  "actions_write": ["crawler_config_save", "crawler_crawl_saved", "crawler_rows_import"]
 }

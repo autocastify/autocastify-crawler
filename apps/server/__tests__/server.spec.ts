@@ -148,8 +148,8 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     });
     const job = start();
     await app.runner.idle();
-    expect(app.getJob(job.id)).toMatchObject({ state: 'failed', error: '접속 실패' });
-    expect(notes[0]).toMatchObject({ level: 'error', title: '수집 실패: 시험' });
+    expect(app.getJob(job.id)).toMatchObject({ state: 'failed', error: '접속 실패', failureKind: 'error' });
+    expect(notes[0]).toMatchObject({ level: 'error', title: '수집 실패(error): 시험' });
   });
 
   it('프로필은 데이터 폴더 아래로 고정되어 실행기에 넘어간다', async () => {
@@ -208,7 +208,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
 
     const tools = (await client.listTools()).tools;
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['crawler_config_find', 'crawler_config_list', 'crawler_config_save', 'crawler_crawl_saved', 'crawler_crawl_try', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status'].sort(),
+      ['crawler_config_find', 'crawler_config_list', 'crawler_config_save', 'crawler_crawl_saved', 'crawler_crawl_try', 'crawler_extract_script', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status', 'crawler_rows_import'].sort(),
     );
     const writes = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort();
     expect(writes).toEqual([...WRITE_TOOLS].sort());

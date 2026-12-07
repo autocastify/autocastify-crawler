@@ -87,6 +87,13 @@ export interface WebCrawlerSpec {
   /** 결과를 남길지. 생략하면 남기지 않는다(휘발) — 수집을 돌리는 쪽의 호출 인자가 이 값보다 우선한다. 남기면 `resultRetentionDays`를 따른다. */
   saveResult?: boolean;
   /**
+   * 값 꼴 검사를 켠다(기본 켬). 설정을 만들 때 본 견본 행의 값 꼴(`collectionConfigs[].valueShapes`)을 수집마다 대조하고, 어긋나면 성공이 아니다.
+   * 🔴 0행은 이 값과 상관없이 언제나 실패다.
+   */
+  shapeCheck?: boolean;
+  /** 사람 브라우저 길 — 사람 브라우저(클로드 크롬 등)에서 추출 스크립트로 모은 JSON을 받아 같은 검사·다듬기를 태운다는 표시다. */
+  humanBrowser?: boolean;
+  /**
    * 수집 selector를 못 찾았을 때 **그 페이지를 추출 분석으로 넘길지**. 생략하면 넘긴다.
    *
    * 🔴 **끄면 코퍼스 표본·스냅샷·재분석 큐 어디에도 남지 않는다.** 실패한 그 순간의 페이지 전체
@@ -206,6 +213,8 @@ export interface CollectionQualitySpec {
 /** CollectionConfig 공개 계약을 정의한다. */
 export interface CollectionConfig extends CollectionSpec {
   quality?: CollectionQualitySpec;
+  /** 칸별 값 꼴(견본 행에서 뽑은 것) — 수집마다 대조한다. */
+  valueShapes?: Record<string, { kind: 'text' | 'number' | 'date' | 'url'; minLength: number; maxLength: number; maxEmptyRatio: number }>;
   extractionSpecs: ExtractionSpec[];
   paginationSpec?: PaginationSpec;
   filterSpecs?: FilterSpec[];
