@@ -37,6 +37,7 @@ class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
   constructor(
     private readonly page: Page,
     interceptorOptions: InterceptorOptions = {},
+    private readonly onGuard?: (guard: RequestGuard) => void,
   ) {
     this.interceptor = new OutboundRequestInterceptor(undefined, interceptorOptions);
   }
@@ -247,6 +248,7 @@ class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
 
   async setRequestGuard(guard: RequestGuard): Promise<void> {
     this.interceptor.setGuard(guard);
+    this.onGuard?.(guard);
   }
 
   async setUserAgent(userAgent: string): Promise<void> {
@@ -273,26 +275,91 @@ class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
   }
 }
 
+/** 요청 가드 없이 스스로 요청을 내는 워커 종류 — 브라우저 단에서 멈춰 가드를 붙인다. */
+const WORKER_TARGET_TYPES = new Set(['service_worker', 'shared_worker', 'worker']);
+
 class PuppeteerBrowserAdapter implements CrawlerBrowser {
-  /** `newPage()`가 페이지를 만드는 중인 횟수 — 그동안 생기는 타깃은 우리가 만든 것이다. */
+  /** 폴백 — `newPage()`가 페이지를 만드는 중인 횟수. 🔴 신뢰 판정의 주축이 아니다(주축은 `openerId`·만든 target 집합). */
   private creating = 0;
   private readonly managed = new WeakSet<Target>();
+  /** 브라우저 전체에 걸 요청 가드 — 워커(페이지 가드 밖)가 쓴다. 마지막으로 등록된 페이지 가드를 따른다. 없으면 워커 요청은 모두 막는다(닫힌 채 시작). */
+  private browserGuard: RequestGuard | undefined;
 
   constructor(
     private readonly browser: Browser,
     private readonly interceptorOptions: InterceptorOptions = {},
     private readonly blockPopups = false,
-  ) {
-    if (blockPopups) {
-      // 🔴 우리가 만들지 않은 페이지(팝업·`window.open`·`target=_blank`)는 곧바로 닫는다 — 요청 가드가 안 걸린 페이지가 사설 주소에 닿지 못하게.
-      browser.on('targetcreated', (target) => {
-        if (target.type() !== 'page' || this.creating > 0 || this.managed.has(target)) return;
-        void target
-          .page()
-          .then((page) => page?.close())
-          .catch(() => undefined);
-      });
+  ) {}
+
+  /**
+   * `blockPopups`일 때 브라우저 수준 자동 붙기로 새 target을 **멈춘 채** 받는다(`waitForDebuggerOnStart`).
+   * 우리가 만든 것이 아닌 page(팝업·`window.open`·`target=_blank`)는 첫 요청이 나가기 전에 닫고, 워커는 같은 요청 가드를 건 뒤 재개한다.
+   * 🔴 사후에 닫는 방식은 닫기 전에 첫 이동이 나갈 수 있어 가드 밖이었다.
+   */
+  async init(): Promise<void> {
+    if (!this.blockPopups) return;
+    const root = await this.browser.target().createCDPSession();
+    root.on('Target.attachedToTarget', (event) => void this.onAttached(root, event));
+    await root.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    // 폴백: 위 경로 밖에서 생긴(열려 있는) 우리 것 아닌 page는 사후에라도 닫는다.
+    this.browser.on('targetcreated', (target) => {
+      if (target.type() !== 'page' || this.creating > 0 || this.managed.has(target) || !target.opener()) return;
+      void target
+        .page()
+        .then((page) => page?.close())
+        .catch(() => undefined);
+    });
+  }
+
+  /** 페이지가 새로 등록한 요청 가드를 브라우저 전체 가드로 삼는다. */
+  adoptGuard(guard: RequestGuard): void {
+    this.browserGuard = guard;
+  }
+
+  private async onAttached(
+    root: CDPSession,
+    event: { sessionId: string; waitingForDebugger: boolean; targetInfo: { targetId: string; type: string; openerId?: string } },
+  ): Promise<void> {
+    const { sessionId, targetInfo } = event;
+    const child = (root.connection() as unknown as { session(id: string): CDPSession | null } | undefined)?.session(sessionId) ?? undefined;
+    const resume = async (): Promise<void> => {
+      if (event.waitingForDebugger) await child?.send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+    };
+    try {
+      if (targetInfo.type === 'page') {
+        // 우리가 `newPage()`로 만든 page에는 opener가 없다 — opener가 있으면 페이지가 연 창이다.
+        if (targetInfo.openerId) {
+          await root.send('Target.closeTarget', { targetId: targetInfo.targetId }).catch(() => undefined);
+          return;
+        }
+        await resume();
+        return;
+      }
+      if (WORKER_TARGET_TYPES.has(targetInfo.type) && child) {
+        await this.guardWorker(child);
+      }
+    } catch {
+      /* 아래 재개로 — 가드는 이미 걸렸거나 target이 사라졌다 */
     }
+    await resume();
+  }
+
+  /** 워커 세션의 모든 요청에 브라우저 가드를 건다 — 가드가 없거나 거절하면 막는다. */
+  private async guardWorker(session: CDPSession): Promise<void> {
+    session.on('Fetch.requestPaused', (request: { requestId: string; request: { url: string } }) => {
+      void (async () => {
+        let allowed = false;
+        try {
+          allowed = this.browserGuard ? await this.browserGuard(request.request.url, { topLevel: false }) : false;
+        } catch {
+          allowed = false;
+        }
+        await session
+          .send(allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest', allowed ? { requestId: request.requestId } : { requestId: request.requestId, errorReason: 'BlockedByClient' })
+          .catch(() => undefined);
+      })();
+    });
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   }
 
   async close(): Promise<void> {
@@ -309,12 +376,24 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
     try {
       const raw = await this.browser.newPage();
       this.managed.add(raw.target());
-      const page = new PuppeteerPageAdapter(raw, this.interceptorOptions);
+      const page = new PuppeteerPageAdapter(raw, this.interceptorOptions, this.blockPopups ? (guard) => this.adoptGuard(guard) : undefined);
       await page.installOutboundGate();
       if (this.blockPopups) {
         // 문서 스크립트보다 먼저 건다 — 페이지 스크립트가 먼저 돌아도 새 창을 못 연다. 서비스 워커는 가드 밖에서 요청을 보낼 수 있어 우회한다.
+        // `evaluateOnNewDocument`는 최상위·하위 프레임 모두에 건다. 워커 생성자도 막는다(전용 워커는 브라우저 단에서 못 멈춘다).
         await raw.evaluateOnNewDocument(() => {
-          (window as unknown as { open: unknown }).open = () => null;
+          const w = window as unknown as Record<string, unknown>;
+          w['open'] = () => null;
+          const deny = (): never => {
+            throw new DOMException('blocked', 'SecurityError');
+          };
+          w['Worker'] = deny;
+          w['SharedWorker'] = deny;
+          try {
+            Object.defineProperty(navigator, 'serviceWorker', { value: undefined, configurable: true });
+          } catch {
+            /* 이미 정의됨 */
+          }
         });
         await raw.setBypassServiceWorker(true);
       }
@@ -401,7 +480,7 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
 
   console.info('Browser instance created successfully');
 
-  return new PuppeteerBrowserAdapter(
+  const adapter = new PuppeteerBrowserAdapter(
     browserInstance,
     {
       ...(launchOptions?.blockThirdParty === undefined ? {} : { blockThirdParty: launchOptions.blockThirdParty }),
@@ -409,6 +488,8 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
     },
     launchOptions?.blockPopups === true,
   );
+  await adapter.init();
+  return adapter;
 };
 
 /** Puppeteer 구현을 브라우저 중립 실행 계약에 연결한다. */
