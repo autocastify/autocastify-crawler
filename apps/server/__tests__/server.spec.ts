@@ -208,7 +208,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
 
     const tools = (await client.listTools()).tools;
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['crawler_config_find', 'crawler_config_list', 'crawler_config_save', 'crawler_crawl_saved', 'crawler_crawl_try', 'crawler_extract_script', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status', 'crawler_rows_import'].sort(),
+      ['crawler_config_find', 'crawler_config_list', 'crawler_config_save', 'crawler_crawl_saved', 'crawler_crawl_try', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status', 'extract_script', 'profile_list', 'submit_extraction'].sort(),
     );
     const writes = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort();
     expect(writes).toEqual([...WRITE_TOOLS].sort());

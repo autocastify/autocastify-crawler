@@ -68,8 +68,8 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 |---|---|
 | `blocked` | 사이트가 막았다(403·429·봇 차단) |
 | `captcha` | 캡차·도전 화면 |
-| `login-required` | 로그인이 필요하다(로그인 화면으로 튕긴 것 포함) |
-| `structure-changed` | 선택자를 못 찾았다 · **0행** · **값 꼴이 견본과 다르다** |
+| `login_required` | 로그인이 필요하다(로그인 화면으로 튕긴 것 포함) |
+| `structure_changed` | 선택자를 못 찾았다 · **0행** · **값 꼴이 견본과 다르다** |
 | `timeout` | 시간 초과 |
 | `error` | 그 밖의 오류 |
 
@@ -79,8 +79,10 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 등)에서 쓴다. 설정에 `humanBrowser: true`로 표시한다.
 
-1. `crawler_extract_script`(HTTP `POST /v1/crawls/extract-script` `{configName}`) — 설정의 선택자로 **페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 내는 스크립트**를 준다. 사람 브라우저에서 그 페이지를 연 채 평가한다. 매크로·페이지네이션은 돌지 않고, 외부 요청·저장도 없다.
-2. `crawler_rows_import`(HTTP `POST /v1/crawls/import` `{configName, payload}`) — 그 JSON을 받아 서버 수집과 같은 값 꼴 검사·다듬기(`converter`)를 태운다. 바로 끝난 작업(done·failed)을 돌려주고, 결과는 `crawler_job_result`로 읽는다.
+1. `extract_script {config_id, args?}`(HTTP `POST /v1/crawls/extract-script`) → `{job_id, url, script, expect}` — 설정의 선택자로 **페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 내는 읽기 전용 스크립트**를 준다. 사람 브라우저에서 `url`을 연 채 `script`를 평가한다. 매크로·페이지네이션은 돌지 않고, 외부 요청·저장도 없다.
+2. `submit_extraction {job_id, rows}`(HTTP `POST /v1/crawls/:jobId/extraction` `{rows}`) — 그 JSON을 받아 서버 수집과 같은 값 꼴 검사·다듬기(`converter`)를 태운다. **휘발만**(결과를 남기지 않는다), 행은 `crawler_job_result`로 읽는다. 수집이 하나면 행 배열만 보내도 된다.
+
+이 동작들은 하이브 동작 계약 v0의 이름·꼴을 따른다 — 출력은 `{ok:true,…}` 또는 `{ok:false, cause, message, hint}`(`cause`: `invalid_config`·`not_found`·`structure_changed`·`login_required`·`captcha`·`blocked`·`timeout`). 같은 계약의 `profile_list {}`(이름·`size_mb`만)도 낸다(`profile_open·act·close·delete`는 아직 없다). 이미 있는 `crawler_*` 동작의 이름 맞춤은 별도 일이다.
 
 ### 제3자 요청 차단
 
@@ -118,7 +120,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 ### MCP 도구
 
-`crawler_config_list` · `crawler_config_find` · `crawler_config_save`(쓰기) · `crawler_crawl_try` · `crawler_crawl_saved`(쓰기) · `crawler_extract_script` · `crawler_rows_import`(쓰기) · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 셋을 표시한다.
+`crawler_config_list` · `crawler_config_find` · `crawler_config_save`(쓰기) · `crawler_crawl_try` · `crawler_crawl_saved`(쓰기) · `extract_script` · `submit_extraction`(읽기 — 휘발만) · `profile_list` · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 둘을 표시한다.
 
 ## 하이브 앱으로 설치
 

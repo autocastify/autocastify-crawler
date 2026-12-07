@@ -4,7 +4,7 @@
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { App, InputError } from './app.js';
+import { App, InputError, type JobView } from './app.js';
 
 function json(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
@@ -15,8 +15,33 @@ function fail(error: unknown) {
   return { isError: true, content: [{ type: 'text' as const, text: message }] };
 }
 
+/** 작업이 실패로 끝났음을 계약 오류로 바꾸려고 던진다. */
+class JobFailure extends Error {
+  constructor(readonly job: JobView) {
+    super(job.error ?? '수집이 실패했다');
+  }
+}
+
+const HINTS: Record<string, string> = {
+  structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인).',
+  login_required: '로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
+  captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
+  blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
+  timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',
+};
+
+/** 계약 오류 꼴 — {ok:false, cause, message, hint}. */
+function contractFail(error: unknown) {
+  if (error instanceof JobFailure) {
+    const cause = error.job.failureKind ?? 'error';
+    return json({ ok: false, cause, message: error.message, hint: HINTS[cause] ?? '', job_id: error.job.id });
+  }
+  if (error instanceof InputError) return json({ ok: false, cause: error.cause, message: error.message, hint: error.hint ?? '' });
+  throw error;
+}
+
 /** 쓰기 동작의 이름이다 — `hive-app.json`의 `actions_write`와 같아야 한다(시험이 대조한다). */
-export const WRITE_TOOLS = ['crawler_config_save', 'crawler_crawl_saved', 'crawler_rows_import'] as const;
+export const WRITE_TOOLS = ['crawler_config_save', 'crawler_crawl_saved'] as const;
 
 /**
  * 수집 도구를 노출하는 MCP 서버를 만든다.
@@ -29,7 +54,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
     { name: 'autocast-crawler', version: '1.0.0' },
     {
       instructions:
-        '웹 수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: crawler_config_find로 맞는 설정을 찾고(없으면 crawler_crawl_try로 시험한 뒤 crawler_config_save로 저장) → crawler_crawl_saved(작업 id를 바로 돌려줌, 끝나면 알림, 기본 휘발) → crawler_job_status로 상태(실패면 failureKind가 까닭) → crawler_job_result로 행 수·앞 행·결과 파일 경로. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 crawler_extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 crawler_rows_import로 돌려보낸다.',
+        '웹 수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: crawler_config_find로 맞는 설정을 찾고(없으면 crawler_crawl_try로 시험한 뒤 crawler_config_save로 저장) → crawler_crawl_saved(작업 id를 바로 돌려줌, 끝나면 알림, 기본 휘발) → crawler_job_status로 상태(실패면 failureKind가 까닭 — blocked·captcha·login_required·structure_changed·timeout) → crawler_job_result로 행 수·앞 행·결과 파일 경로. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 submit_extraction으로 돌려보낸다(오류는 {ok:false,cause,message,hint}).',
     },
   );
 
@@ -115,41 +140,55 @@ export function createCrawlerMcpServer(app: App): McpServer {
       }),
   );
 
+  // 🔴 아래 새 동작은 하이브 동작 계약 v0의 이름·꼴을 처음부터 따른다 — 출력은 {ok:true,…} 또는 {ok:false, cause, message, hint}.
+  const contract = (work: () => unknown) => {
+    try {
+      return json({ ok: true, ...(work() as object) });
+    } catch (error) {
+      return contractFail(error);
+    }
+  };
+  const contractAsync = async (work: () => Promise<unknown>) => {
+    try {
+      return json({ ok: true, ...((await work()) as object) });
+    } catch (error) {
+      return contractFail(error);
+    }
+  };
+
   server.registerTool(
-    'crawler_extract_script',
+    'extract_script',
     {
       annotations: { readOnlyHint: true },
       title: '사람 브라우저용 추출 스크립트',
       description:
-        '🔴 사람 브라우저 길 1 — 저장된 설정(configName)이나 설정 본문(config)의 선택자로, 페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 돌려주는 스크립트를 낸다. 로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 등)에서 그 페이지를 연 채 script를 평가하고(JS 실행), 결과 글을 crawler_rows_import에 넘긴다. 매크로·페이지네이션은 돌지 않는다(사람이 보고 있는 그 페이지만). 외부 요청·저장은 없다.',
-      inputSchema: { configName: z.string().optional(), config: z.record(z.string(), z.unknown()).optional() },
+        '🔴 사람 브라우저 길 1 — 저장된 설정(config_id)의 선택자로, 페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 돌려주는 읽기 전용 스크립트를 낸다. {job_id, url, script, expect}를 돌려준다. 로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 새 탭)에서 url을 열고 script를 한 번 평가한 뒤, 그 글을 submit_extraction에 job_id와 함께 넘긴다. 매크로·페이지네이션은 돌지 않는다(그 페이지만). 외부 요청·저장은 없다.',
+      inputSchema: { config_id: z.string(), args: z.record(z.string(), z.unknown()).optional() },
     },
-    async (input) => guard(() => app.extractScript(input)),
+    async ({ config_id, args }) => contract(() => app.extractScript({ configId: config_id, ...(args === undefined ? {} : { args }) })),
   );
 
   server.registerTool(
-    'crawler_rows_import',
+    'submit_extraction',
     {
-      annotations: { readOnlyHint: false, destructiveHint: false },
-      title: '사람 브라우저가 모은 행 받기',
+      annotations: { readOnlyHint: true },
+      title: '사람 브라우저가 모은 행 제출',
       description:
-        '🔴 사람 브라우저 길 2 — crawler_extract_script의 스크립트가 낸 JSON(글이나 객체)을 받아 서버 수집과 같은 값 꼴 검사·다듬기(converter)를 태운다. 바로 끝난 작업(done·failed)을 돌려준다 — 0행·값 꼴 어긋남은 failed(failureKind structure-changed)다. 결과는 crawler_job_result로 읽는다. 기본은 휘발, save로 남긴다.',
-      inputSchema: {
-        configName: z.string().optional(),
-        config: z.record(z.string(), z.unknown()).optional(),
-        payload: z.union([z.string(), z.record(z.string(), z.unknown())]).describe('추출 스크립트가 낸 JSON'),
-        save: z.boolean().optional(),
-      },
+        '🔴 사람 브라우저 길 2 — extract_script의 스크립트가 낸 JSON(글이나 객체, 수집이 하나면 행 배열도 된다)을 job_id와 함께 받아 서버 수집과 같은 값 꼴 검사·다듬기(converter)를 태운다. 휘발만(결과를 남기지 않는다). 0행·값 꼴 어긋남은 {ok:false, cause:"structure_changed"}다. 성공이면 {ok:true, job_id, state, summary}이고 행은 crawler_job_result로 읽는다.',
+      inputSchema: { job_id: z.string(), rows: z.union([z.string(), z.array(z.unknown()), z.record(z.string(), z.unknown())]).describe('추출 스크립트가 낸 JSON') },
     },
-    async (input) => {
-      try {
-        const job = await app.importRows(input);
-        return json({ jobId: job.id, state: job.state, failureKind: job.failureKind, error: job.error, persisted: job.persisted, totalRowCount: job.summary?.totalRowCount ?? null });
-      } catch (error) {
-        if (error instanceof InputError) return fail(error);
-        throw error;
-      }
-    },
+    async ({ job_id, rows }) =>
+      contractAsync(async () => {
+        const job = await app.submitExtraction({ jobId: job_id, rows });
+        if (job.state === 'failed') throw new JobFailure(job);
+        return { job_id: job.id, state: job.state, summary: job.summary };
+      }),
+  );
+
+  server.registerTool(
+    'profile_list',
+    { annotations: { readOnlyHint: true }, title: '로그인 프로필 목록', description: '데이터 폴더 아래 로그인 프로필의 이름과 크기(MB)만 낸다. 내용은 보이지 않는다.', inputSchema: {} },
+    async () => contract(() => ({ profiles: app.listProfiles() })),
   );
 
   server.registerTool(

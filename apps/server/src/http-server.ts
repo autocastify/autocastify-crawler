@@ -52,7 +52,7 @@ export async function startHttpServer(app: App, port: number, log: (message: str
   let actualPort = port;
   const server: Server = createServer((req, res) => {
     handle(app, () => actualPort, req, res).catch((error: unknown) => {
-      if (error instanceof InputError) return send(res, 400, { error: error.message });
+      if (error instanceof InputError) return send(res, error.cause === 'not_found' ? 404 : 400, { ok: false, cause: error.cause, message: error.message, hint: error.hint ?? '', error: error.message });
       log(`요청 처리 실패: ${error instanceof Error ? error.message : String(error)}`);
       send(res, 500, { error: 'internal error' });
     });
@@ -114,16 +114,20 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
     return send(res, 202, { id: app.startSaved({ ...body, configName: body.configName }).id });
   }
 
-  // 사람 브라우저 길 — 추출 스크립트를 내주고, 그 JSON을 받아 같은 검사를 태운다.
+  // 사람 브라우저 길 — 추출 스크립트(작업을 열어 둔다)를 내주고, 그 JSON을 같은 작업 id로 받아 같은 검사를 태운다.
   if (path === '/v1/crawls/extract-script' && method === 'POST') {
-    const body = (await readBody(req)) as { configName?: string; config?: unknown };
-    return send(res, 200, app.extractScript({ ...(body.configName === undefined ? {} : { configName: body.configName }), ...(body.config === undefined ? {} : { config: body.config }) }));
+    const body = (await readBody(req)) as { config_id?: string; args?: Record<string, unknown> };
+    if (typeof body.config_id !== 'string') throw new InputError('config_id가 필요하다');
+    return send(res, 200, { ok: true, ...app.extractScript({ configId: body.config_id, ...(body.args === undefined ? {} : { args: body.args }) }) });
   }
-  if (path === '/v1/crawls/import' && method === 'POST') {
-    const body = (await readBody(req)) as { configName?: string; config?: unknown; payload?: unknown; save?: boolean };
-    const view = await app.importRows({ ...(body.configName === undefined ? {} : { configName: body.configName }), ...(body.config === undefined ? {} : { config: body.config }), payload: body.payload, ...(body.save === undefined ? {} : { save: body.save }) });
-    return send(res, view.state === 'done' ? 200 : 422, view);
+  const submit = /^\/v1\/crawls\/([^/]+)\/extraction$/.exec(path);
+  if (submit && method === 'POST') {
+    const body = (await readBody(req)) as { rows?: unknown };
+    const view = await app.submitExtraction({ jobId: decodeURIComponent(submit[1]), rows: body.rows });
+    if (view.state === 'done') return send(res, 200, { ok: true, job_id: view.id, state: view.state, summary: view.summary });
+    return send(res, 422, { ok: false, cause: view.failureKind ?? 'error', message: view.error, job_id: view.id });
   }
+  if (path === '/v1/profiles' && method === 'GET') return send(res, 200, { ok: true, profiles: app.listProfiles() });
 
   const job = /^\/v1\/crawls\/([^/]+)(\/result)?$/.exec(path);
   if (job && method === 'GET') {

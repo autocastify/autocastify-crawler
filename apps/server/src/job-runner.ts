@@ -267,24 +267,27 @@ export class JobRunner {
     await this.options.notify({ title: `수집 실패(${kind}): ${config.title}`, body: `${message} — 작업 ${id}`, level: 'error' });
   }
 
+  /** 사람 브라우저 길에서 스크립트를 내줄 때 작업을 하나 열어 둔다(대기). 제출({@link ingest})이 오면 그 작업이 끝난다. */
+  openExtraction(input: { config: WebCrawlerConfig; configName: string }): JobRecord {
+    return this.options.store.insertJob({ id: randomUUID(), title: input.config.title, configName: input.configName, persist: false });
+  }
+
   /**
    * 🔴 사람 브라우저 길 — 사람 브라우저에서 추출 스크립트로 모은 JSON(`payload`)을 받아 서버 수집과 **같은 꼴 검사·다듬기·결과 만들기**를 태운다.
-   * 브라우저를 띄우지 않으므로 바로 끝나고(done·failed) 작업 기록을 돌려준다. 0행·꼴 어긋남은 서버 수집처럼 실패다.
+   * 브라우저를 띄우지 않으므로 바로 끝나고(done·failed) 작업 기록을 돌려준다. 휘발만 — 결과를 남기지 않는다. 0행·꼴 어긋남은 서버 수집처럼 실패다.
    */
-  async ingest(input: { config: WebCrawlerConfig; payload: unknown; configName?: string; save?: boolean }): Promise<JobRecord> {
-    const { config } = input;
-    const persist = input.save ?? config.saveResult ?? false;
-    // 모양이 틀린 JSON은 작업을 만들기 전에 던진다(호출자가 입력 오류로 읽는다).
+  async ingest(input: { jobId: string; config: WebCrawlerConfig; payload: unknown }): Promise<JobRecord> {
+    const { config, jobId } = input;
+    // 모양이 틀린 JSON은 작업을 끝내기 전에 던진다(호출자가 입력 오류로 읽고 다시 제출할 수 있다).
     const results = payloadToCollections(config, input.payload);
-    const job = this.options.store.insertJob({ id: randomUUID(), title: config.title, configName: input.configName ?? null, persist });
-    this.options.store.markRunning(job.id);
+    this.options.store.markRunning(jobId);
     try {
       this.judge(config, results);
-      await this.complete(job.id, config, persist, results, []);
+      await this.complete(jobId, config, false, results, []);
     } catch (error) {
-      await this.fail(job.id, config, error);
+      await this.fail(jobId, config, error);
     }
-    return this.options.store.getJob(job.id) ?? job;
+    return this.options.store.getJob(jobId)!;
   }
 
   private async download(config: WebCrawlerConfig, results: CollectionResult[], dir: string, cookies: ProfileCookie[]): Promise<DownloadedFile[]> {

@@ -2,7 +2,7 @@
  * @author Seok Kyun. Choi.
  * @since 2026-12-08
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
@@ -157,8 +157,8 @@ describe('C6-2 까닭 있는 실패와 꼴 검사', () => {
     const cases: [string, FailureLike][] = [
       ['blocked', new Error('HTTP 403 Forbidden')],
       ['captcha', new Error('Cloudflare Turnstile 캡차가 떴다')],
-      ['login-required', new Error('로그인이 필요하다')],
-      ['structure-changed', Object.assign(new Error('selector li.item을 못 찾았다'), { code: 'SELECTOR_NOT_FOUND' })],
+      ['login_required', new Error('로그인이 필요하다')],
+      ['structure_changed', Object.assign(new Error('selector li.item을 못 찾았다'), { code: 'SELECTOR_NOT_FOUND' })],
       ['timeout', new Error('Navigation timeout of 60000 ms exceeded')],
     ];
     for (const [kind, error] of cases) {
@@ -176,13 +176,13 @@ describe('C6-2 까닭 있는 실패와 꼴 검사', () => {
       onNavigation?.({ dataKey: 'products', requestedUrl: 'http://x/list', finalUrl: 'http://x/login?next=/list', statusCode: 200 });
       return result(0);
     });
-    expect(job.failureKind).toBe('login-required');
+    expect(job.failureKind).toBe('login_required');
   });
 
   it('0행은 성공이 아니다', async () => {
     const job = await runWith(async () => result(0));
     expect(job.state).toBe('failed');
-    expect(job.failureKind).toBe('structure-changed');
+    expect(job.failureKind).toBe('structure_changed');
     expect(job.error).toContain('0건');
   });
 
@@ -190,7 +190,7 @@ describe('C6-2 까닭 있는 실패와 꼴 검사', () => {
     const shapes = { valueShapes: { price: { kind: 'number', minLength: 2, maxLength: 20, maxEmptyRatio: 0.3 } } };
     const bad = await runWith(async () => result(3, '품절'), config('http://x/', {}, shapes));
     expect(bad.state).toBe('failed');
-    expect(bad.failureKind).toBe('structure-changed');
+    expect(bad.failureKind).toBe('structure_changed');
     expect(bad.error).toContain('price');
 
     const ok = await runWith(async () => result(3, '2,500원'), config('http://x/', {}, shapes));
@@ -260,11 +260,11 @@ describe('C6-3·4 사람 브라우저 길 · 제3자 요청 차단 (시험 사�
   it('추출 스크립트를 내주고, 그 JSON을 받아 같은 꼴 검사·다듬기를 태운다', async () => {
     const shapes = { valueShapes: { price: { kind: 'number', minLength: 2, maxLength: 20, maxEmptyRatio: 0.3 } } };
     app.saveConfig('shop', config(`${site.url}/`, { humanBrowser: true }, shapes));
-    const given = app.extractScript({ configName: 'shop' });
-    expect(given.humanBrowser).toBe(true);
-    expect(given.collections).toEqual(['products']);
+    const given = app.extractScript({ configId: 'shop' });
+    expect(given.url).toBe(`${site.url}/`);
+    expect(given.expect).toMatchObject({ humanBrowser: true, collections: [{ dataKey: 'products', columns: ['name', 'price'], valueShapes: true }] });
 
-    const json = await runScriptInBrowser(`${site.url}/`, given.script);
+    const json = await runScriptInBrowser(given.url, given.script);
     const payload = JSON.parse(json) as { collections: { products: Record<string, string>[] } };
     expect(payload.collections.products).toEqual([
       { name: '사과', price: '1,000원' },
@@ -272,24 +272,39 @@ describe('C6-3·4 사람 브라우저 길 · 제3자 요청 차단 (시험 사�
       { name: '감', price: '800원' },
     ]);
 
-    const ok = await app.importRows({ configName: 'shop', payload: json });
+    const ok = await app.submitExtraction({ jobId: given.job_id, rows: json });
     expect(ok.state).toBe('done');
+    expect(ok.persisted).toBe(false); // 휘발만
     expect(ok.summary?.totalRowCount).toBe(3);
     expect(app.readFullResult(ok.id)?.collections[0]?.data).toHaveLength(3);
+    // 이미 제출한 작업은 다시 받지 않는다.
+    await expect(app.submitExtraction({ jobId: given.job_id, rows: json })).rejects.toMatchObject({ cause: 'not_found' });
 
-    // 꼴 어긋남(가격 칸에 글자) — 서버 수집과 같은 실패다.
-    const skewed = { collections: { products: payload.collections.products.map((r) => ({ ...r, price: '품절' })) } };
-    const bad = await app.importRows({ configName: 'shop', payload: skewed });
+    // 꼴 어긋남(가격 칸에 글자) — 서버 수집과 같은 실패다. 수집이 하나면 행 배열만 와도 받는다.
+    const second = app.extractScript({ configId: 'shop' });
+    const bad = await app.submitExtraction({ jobId: second.job_id, rows: payload.collections.products.map((r) => ({ ...r, price: '품절' })) });
     expect(bad.state).toBe('failed');
-    expect(bad.failureKind).toBe('structure-changed');
+    expect(bad.failureKind).toBe('structure_changed');
 
     // 0행도 실패다.
-    const empty = await app.importRows({ configName: 'shop', payload: { collections: { products: [] } } });
+    const third = app.extractScript({ configId: 'shop' });
+    const empty = await app.submitExtraction({ jobId: third.job_id, rows: { collections: { products: [] } } });
     expect(empty.state).toBe('failed');
     expect(empty.error).toContain('0건');
 
-    // 모양이 틀린 입력은 작업을 만들지 않고 입력 오류다.
-    await expect(app.importRows({ configName: 'shop', payload: { nope: 1 } })).rejects.toThrow('collections');
+    // 모양이 틀린 입력은 작업을 끝내지 않고 입력 오류(invalid_config)다 — 같은 작업으로 다시 제출할 수 있다.
+    const fourth = app.extractScript({ configId: 'shop' });
+    await expect(app.submitExtraction({ jobId: fourth.job_id, rows: { nope: 1 } })).rejects.toMatchObject({ cause: 'invalid_config' });
+    expect((await app.submitExtraction({ jobId: fourth.job_id, rows: json })).state).toBe('done');
+    // 없는 작업·없는 설정은 not_found.
+    await expect(app.submitExtraction({ jobId: 'nope', rows: json })).rejects.toMatchObject({ cause: 'not_found' });
+    expect(() => app.extractScript({ configId: 'none' })).toThrow('저장된 설정이 없다');
+  });
+
+  it('프로필 목록은 이름과 크기만 낸다', async () => {
+    mkdirSync(join(dir, 'profiles', 'login-a'), { recursive: true });
+    writeFileSync(join(dir, 'profiles', 'login-a', 'Cookies'), 'x'.repeat(2048));
+    expect(app.listProfiles()).toEqual([{ profile: 'login-a', size_mb: 0 }]);
   });
 
   it('제3자(광고) 요청을 막으면 시간 초과 없이 끝나고, 끄면 광고 스크립트에 붙들려 시간 초과로 실패한다', async () => {

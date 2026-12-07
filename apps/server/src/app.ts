@@ -2,10 +2,10 @@
  * @author Seok Kyun. Choi.
  * @since 2026-12-08
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
-import { buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
+import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
 import { DEFAULT_MAX_PARALLEL, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
@@ -25,6 +25,20 @@ export class PrefixedEnvSecretResolver implements SecretResolver {
     if (!value) throw new SecretError('SECRET_MISSING', `시크릿 ${name}이(가) 없습니다.`);
     return value;
   }
+}
+
+/** 폴더 크기(바이트). 읽을 수 없는 것은 건너뛴다. */
+function dirSize(dir: string): number {
+  let total = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    try {
+      total += entry.isDirectory() ? dirSize(path) : entry.isFile() ? statSync(path).size : 0;
+    } catch {
+      // 사라졌거나 읽을 수 없다.
+    }
+  }
+  return total;
 }
 
 /** `CRAWLER_MAX_PARALLEL` 값을 읽는다 — 양의 정수만 받고 아니면 기본값이다. */
@@ -54,7 +68,16 @@ export interface JobView {
   resultGone: string | null;
 }
 
-export class InputError extends Error {}
+/** 입력이 틀렸을 때 던진다. `cause`는 계약의 오류 까닭(`invalid_config`·`not_found`…)이다. */
+export class InputError extends Error {
+  constructor(
+    message: string,
+    readonly cause: 'invalid_config' | 'not_found' = 'invalid_config',
+    readonly hint?: string,
+  ) {
+    super(message);
+  }
+}
 
 function toView(job: JobRecord, volatile?: { summary: JobSummary }): JobView {
   const summary = job.summary === null ? (volatile?.summary ?? null) : (JSON.parse(job.summary) as JobSummary);
@@ -116,7 +139,7 @@ export class App {
    */
   startSaved(input: { configName: string; args?: Record<string, unknown>; query?: string; save?: boolean }): JobView {
     const stored = this.store.getConfig(input.configName);
-    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${input.configName}`);
+    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${input.configName}`, 'not_found');
     const args = { ...input.args, ...(input.query === undefined ? {} : { query: input.query }) };
     return toView(
       this.runner.submit({
@@ -139,42 +162,68 @@ export class App {
   }
 
   /**
-   * 🔴 사람 브라우저 길 1 — 저장된 설정(또는 설정 본문)에서 **페이지 안에서 한 번 돌리면 행 전부를 JSON으로 내는 스크립트**를 만들어 준다.
-   * 사람 브라우저(클로드 크롬 등)가 이미 로그인·펼치기를 끝낸 페이지에서 돌린 결과 JSON을 {@link importRows}로 돌려보낸다.
+   * 🔴 사람 브라우저 길 1(`extract_script`) — 저장된 설정의 선택자로, 페이지 안에서 한 번 돌리면 행 전부를 JSON 글로 내는 읽기 전용 스크립트를 만든다.
+   * 작업(`job_id`)을 하나 열어 둔다 — 사람 브라우저가 그 페이지에서 script를 평가한 결과를 {@link submitExtraction}에 이 `job_id`로 돌려보낸다.
    */
-  extractScript(input: { configName?: string; config?: unknown }): { script: string; humanBrowser: boolean; url: string; collections: string[] } {
-    const config = this.configFor(input);
-    return { script: buildExtractionScript(config), humanBrowser: config.humanBrowser === true, url: config.url, collections: config.collectionConfigs.map((c) => c.dataKey) };
+  extractScript(input: { configId: string; args?: Record<string, unknown> }): { job_id: string; url: string; script: string; expect: { collections: { dataKey: string; columns: string[]; valueShapes: boolean }[]; humanBrowser: boolean; note: string } } {
+    const config = this.configFor(input.configId);
+    const job = this.runner.openExtraction({ config, configName: input.configId });
+    return {
+      job_id: job.id,
+      url: applyArgsToUrl(config.url, { ...config.args, ...input.args }),
+      script: buildExtractionScript(config),
+      expect: {
+        collections: config.collectionConfigs.map((c) => ({ dataKey: c.dataKey, columns: c.extractionSpecs.map((spec) => spec.dataKey), valueShapes: c.valueShapes !== undefined })),
+        humanBrowser: config.humanBrowser === true,
+        note: '스크립트는 JSON 글을 돌려준다 — 그 글(또는 파싱한 객체)을 submit_extraction의 rows로 넘긴다. 매크로·페이지네이션은 돌지 않는다.',
+      },
+    };
   }
 
   /**
-   * 🔴 사람 브라우저 길 2 — 추출 스크립트가 낸 JSON을 받아 서버 수집과 같은 꼴 검사·다듬기를 태운다. 바로 끝난 작업을 돌려준다(done·failed).
-   * 0행·값 꼴 어긋남은 실패(`structure-changed`)다. 결과는 작업 결과 읽기 동작으로 읽는다.
+   * 🔴 사람 브라우저 길 2(`submit_extraction`) — 추출 스크립트가 낸 JSON(`rows`)을 받아 서버 수집과 같은 값 꼴 검사·다듬기를 태운다. 휘발만(결과를 남기지 않는다).
+   * 0행·값 꼴 어긋남은 실패(`structure_changed`)다. 끝난 작업을 돌려준다(done·failed).
    */
-  async importRows(input: { configName?: string; config?: unknown; payload: unknown; save?: boolean }): Promise<JobView> {
-    const config = this.configFor(input);
-    let payload = input.payload;
+  async submitExtraction(input: { jobId: string; rows: unknown }): Promise<JobView> {
+    const job = this.store.getJob(input.jobId);
+    if (job === undefined) throw new InputError(`작업이 없다: ${input.jobId}`, 'not_found');
+    if (job.state !== 'queued' || job.configName === null) throw new InputError('이미 제출했거나 끝난 작업이다', 'not_found', 'extract_script로 새 작업을 받아 다시 제출한다');
+    let payload = input.rows;
     if (typeof payload === 'string') {
       try {
         payload = JSON.parse(payload) as unknown;
       } catch {
-        throw new InputError('추출 JSON을 읽을 수 없다(JSON 글이 아니다)');
+        throw new InputError('추출 JSON을 읽을 수 없다(JSON 글이 아니다)', 'invalid_config', '스크립트가 돌려준 글을 그대로 rows에 넣는다');
       }
     }
+    if (Array.isArray(payload)) {
+      // 수집이 하나뿐이면 행 목록만 와도 받는다.
+      const config = this.configFor(job.configName);
+      if (config.collectionConfigs.length === 1) payload = { collections: { [config.collectionConfigs[0]!.dataKey]: payload } };
+    }
     try {
-      const job = await this.runner.ingest({ config, payload, ...(input.configName === undefined ? {} : { configName: input.configName }), ...(input.save === undefined ? {} : { save: input.save }) });
-      return toView(job, this.runner.getVolatile(job.id));
+      const done = await this.runner.ingest({ jobId: job.id, config: this.configFor(job.configName), payload });
+      return toView(done, this.runner.getVolatile(done.id));
     } catch (error) {
-      if (error instanceof HumanBrowserPayloadError) throw new InputError(error.message);
+      if (error instanceof HumanBrowserPayloadError) throw new InputError(error.message, 'invalid_config', '스크립트가 돌려준 {"collections":{…}} 꼴을 그대로 넘긴다');
       throw error;
     }
   }
 
-  private configFor(input: { configName?: string; config?: unknown }): WebCrawlerConfig {
-    if (input.config !== undefined) return this.parse(input.config);
-    if (input.configName === undefined) throw new InputError('configName이나 config가 필요하다');
-    const stored = this.store.getConfig(input.configName);
-    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${input.configName}`);
+  /** 데이터 폴더 아래 프로필의 이름과 크기(MB)만 낸다 — 내용은 보이지 않는다. */
+  listProfiles(): { profile: string; size_mb: number }[] {
+    const root = join(this.dataDir, DATA_LAYOUT.profiles);
+    if (!existsSync(root)) return [];
+    return readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => ({ profile: entry.name, size_mb: Math.round((dirSize(join(root, entry.name)) / 1024 / 1024) * 10) / 10 }))
+      .sort((a, b) => a.profile.localeCompare(b.profile));
+  }
+
+  /** 저장된 설정(이름 = `config_id`)을 읽어 검사한다. */
+  private configFor(configName: string): WebCrawlerConfig {
+    const stored = this.store.getConfig(configName);
+    if (stored === undefined) throw new InputError(`저장된 설정이 없다: ${configName}`, 'not_found', 'find_config나 config_list로 이름을 찾는다');
     return this.parse(stored);
   }
 
