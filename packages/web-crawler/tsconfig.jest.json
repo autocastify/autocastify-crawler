@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "sourceMap": true,
+    "inlineSourceMap": false,
+    "inlineSources": false,
+    "declaration": false,
+    "removeComments": false,
+    "isolatedModules": true,
+    "module": "ESNext",
+    "resolvePackageJsonExports": false,
+    "resolvePackageJsonImports": false
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@autocast/extract-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "src/index.ts",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist/**/*"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src __tests__",
+    "test": "jest --passWithNoTests",
+    "test:watch": "jest --watch"
+  },
+  "dependencies": {
+    "@autocast/browser": "workspace:*",
+    "@autocast/crawler-kit": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "cheerio": "1.1.2",
+    "puppeteer": "24.19.0",
+    "zod": "3.25.76"
+  },
+  "bin": {
+    "autocast-extract": "dist/bin/autocast-extract.js",
+    "autocast-extract-mcp": "dist/bin/autocast-extract-mcp.js"
+  }
+}

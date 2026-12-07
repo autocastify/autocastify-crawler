@@ -1,0 +1,37 @@
+{
+  "name": "@autocast/browser",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src __tests__",
+    "test": "jest --passWithNoTests",
+    "test:watch": "jest --watch"
+  },
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "src/index.ts",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist/**/*"
+  ],
+  "dependencies": {
+    "@autocast/crawler-kit": "workspace:*",
+    "puppeteer": "24.19.0",
+    "puppeteer-extra": "3.3.6",
+    "puppeteer-extra-plugin-stealth": "2.11.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./constant": {
+      "types": "./dist/constant.d.ts",
+      "import": "./dist/constant.js",
+      "default": "./dist/constant.js"
+    }
+  }
+}

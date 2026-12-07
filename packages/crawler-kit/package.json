@@ -1,0 +1,57 @@
+{
+  "name": "@autocast/crawler-kit",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src __tests__",
+    "test": "jest --passWithNoTests",
+    "test:watch": "jest --watch"
+  },
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "src/index.ts",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist/**/*"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./browser-identity": {
+      "types": "./dist/browser-identity.d.ts",
+      "import": "./dist/browser-identity.js",
+      "default": "./dist/browser-identity.js"
+    },
+    "./url-template": {
+      "types": "./dist/url-template.d.ts",
+      "import": "./dist/url-template.js",
+      "default": "./dist/url-template.js"
+    },
+    "./mcp-http": {
+      "types": "./dist/mcp-http/index.d.ts",
+      "import": "./dist/mcp-http/index.js",
+      "default": "./dist/mcp-http/index.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "browser-identity": [
+        "dist/browser-identity.d.ts"
+      ],
+      "url-template": [
+        "dist/url-template.d.ts"
+      ],
+      "mcp-http": [
+        "dist/mcp-http/index.d.ts"
+      ]
+    }
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0"
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "name": "@autocast/web-crawler",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint src __tests__",
+    "test": "jest --passWithNoTests",
+    "test:watch": "jest --watch"
+  },
+  "type": "module",
+  "main": "dist/index.js",
+  "module": "src/index.ts",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist/**/*"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "browser": "./dist/index.browser.js",
+      "node": "./dist/index.js",
+      "default": "./dist/index.browser.js"
+    },
+    "./constants": {
+      "types": "./dist/constant.d.ts",
+      "import": "./dist/constant.js",
+      "default": "./dist/constant.js"
+    },
+    "./types": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/types/index.js",
+      "default": "./dist/types/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js",
+      "default": "./dist/core/index.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "types": [
+        "./dist/types/index.d.ts"
+      ],
+      "constants": [
+        "./dist/constant.d.ts"
+      ],
+      "core": [
+        "./dist/core/index.d.ts"
+      ]
+    }
+  },
+  "dependencies": {
+    "@autocast/browser": "workspace:*",
+    "@autocast/crawler-kit": "workspace:*",
+    "@autocast/extract-engine": "workspace:*",
+    "@json2csv/plainjs": "7.0.6",
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "cheerio": "1.1.2",
+    "css-what": "6.2.2",
+    "domhandler": "5.0.3",
+    "html5parser": "2.0.2",
+    "luxon": "3.7.2",
+    "p-limit": "3.1.0",
+    "pug": "3.0.3",
+    "puppeteer": "24.19.0",
+    "puppeteer-extra": "3.3.6",
+    "puppeteer-extra-plugin-stealth": "2.11.2",
+    "qs": "6.15.3",
+    "turndown": "7.2.2",
+    "turndown-plugin-gfm": "1.0.2",
+    "uuid": "11.1.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/luxon": "3.7.1",
+    "@types/pug": "2.0.10",
+    "@types/turndown": "5.0.6"
+  }
+}
