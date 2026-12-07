@@ -220,6 +220,20 @@ export const isRecordablePage = (page: CrawlerPage): page is RecordablePage =>
 export interface CrawlerBrowser {
   close(): Promise<void>;
   newPage(): Promise<CrawlerPage>;
+  /**
+   * 이 브라우저가 지금 쥔 쿠키(로그인 세션 포함)를 읽는다. 없는 구현은 이 메서드가 없다.
+   * 🔴 세션 쿠키(만료 없음)는 브라우저를 닫으면 프로필에 남지 않는다 — 수집 중 받은 로그인 그대로 파일을 받으려면 닫기 전에 읽어야 한다.
+   */
+  cookies?(): Promise<BrowserCookie[]>;
+}
+
+/** 브라우저 쿠키 하나다(받을 주소에 맞는지 거르는 데 필요한 것만). */
+export interface BrowserCookie {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
 }
 
 /** 브라우저 실행 구현의 최소 계약이다. */

@@ -84,6 +84,8 @@ export interface WebCrawlerSpec {
   maxConcurrency?: number;
   /** 결과 보존 일수다. 생략하면 소비 애플리케이션 기본값, 0이면 자동 삭제하지 않는다. */
   resultRetentionDays?: number;
+  /** 결과를 남길지. 생략하면 남기지 않는다(휘발) — 수집을 돌리는 쪽의 호출 인자가 이 값보다 우선한다. 남기면 `resultRetentionDays`를 따른다. */
+  saveResult?: boolean;
   /**
    * 수집 selector를 못 찾았을 때 **그 페이지를 추출 분석으로 넘길지**. 생략하면 넘긴다.
    *
@@ -304,6 +306,11 @@ export interface ExtractionSpec {
   /** LINK 후속 페이지의 추출 설정을 동적으로 발견할 때 사용하는 정책이다. */
   discovery?: ExtraExtractionDiscoverySpec;
   description?: string;
+  /**
+   * `FILE`·`IMAGE` 칸의 주소로 파일을 실제로 받을지. 받는 일은 수집을 돌리는 쪽(서버)이 한다 — 이 패키지는 값(주소)만 낸다.
+   * 받은 파일은 같은 프로필의 로그인(쿠키) 그대로 받는다.
+   */
+  download?: boolean;
 }
 
 /** 후속 링크 추출 설정의 동적 발견 정책이다. */

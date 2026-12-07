@@ -16,7 +16,7 @@ function fail(error: unknown) {
 }
 
 /** 쓰기 동작의 이름이다 — `hive-app.json`의 `actions_write`와 같아야 한다(시험이 대조한다). */
-export const WRITE_TOOLS = ['crawler_config_save', 'crawler_crawl_start'] as const;
+export const WRITE_TOOLS = ['crawler_config_save', 'crawler_crawl_saved'] as const;
 
 /**
  * 수집 도구를 노출하는 MCP 서버를 만든다.
@@ -29,7 +29,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
     { name: 'autocast-crawler', version: '1.0.0' },
     {
       instructions:
-        '웹 수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: crawler_config_save로 설정을 저장 → crawler_crawl_start(작업 id를 바로 돌려줌, 끝나면 알림) → crawler_job_status로 상태 → crawler_job_result로 행 수·앞 행·결과 파일 경로.',
+        '웹 수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: crawler_config_find로 맞는 설정을 찾고(없으면 crawler_crawl_try로 시험한 뒤 crawler_config_save로 저장) → crawler_crawl_saved(작업 id를 바로 돌려줌, 끝나면 알림, 기본 휘발) → crawler_job_status로 상태 → crawler_job_result로 행 수·앞 행·결과 파일 경로.',
     },
   );
 
@@ -60,22 +60,59 @@ export function createCrawlerMcpServer(app: App): McpServer {
   );
 
   server.registerTool(
-    'crawler_crawl_start',
+    'crawler_config_find',
+    {
+      annotations: { readOnlyHint: true },
+      title: '수집 설정 찾기',
+      description:
+        '주소(url)·호스트(host)·낱말(word)로 저장된 설정을 찾는다. 모델을 부르지 않는다. 주소가 설정의 주소 템플릿에 맞으면 3점·같은 호스트 2점·낱말이 이름·제목·주소에 있으면 1점, 높은 순이다. 맞는 것이 없으면 matches가 비고 result가 「없음」이다.',
+      inputSchema: { url: z.string().optional(), host: z.string().optional(), word: z.string().optional() },
+    },
+    async (query) => {
+      const matches = app.findConfigs(query);
+      return json(matches.length === 0 ? { result: '없음', matches } : { matches });
+    },
+  );
+
+  server.registerTool(
+    'crawler_crawl_try',
+    {
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      title: '저장 전 시험 수집',
+      description:
+        '설정 본문(config)을 지금 돌려 결과를 바로 돌려준다. 🔴 아무것도 저장하지 않고 상한이 걸린다(후속 쪽 2·행 50·60초). 저장된 설정으로 수집하는 crawler_crawl_saved와 다르다. 실제로 외부 사이트에 접속한다.',
+      inputSchema: { config: z.record(z.string(), z.unknown()), args: z.record(z.string(), z.unknown()).optional() },
+    },
+    async (input) => {
+      try {
+        return json(await app.tryCrawl(input));
+      } catch (error) {
+        if (error instanceof InputError) return fail(error);
+        throw error;
+      }
+    },
+  );
+
+  server.registerTool(
+    'crawler_crawl_saved',
     {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-      title: '수집 시작',
+      title: '저장된 설정으로 수집',
       description:
-        '저장된 설정 이름(configName)이나 설정 본문(config)으로 수집을 시작한다. 🔴 60초를 넘길 수 있어 작업 id만 바로 돌려준다 — 끝·실패는 알림으로 오고, crawler_job_status·crawler_job_result로 읽는다. 실제로 외부 사이트에 접속한다.',
+        '저장된 설정 이름(configName)으로 수집한다. 주소 인자(args)와 검색어(query, 주소 템플릿의 ${query})를 줄 수 있다. 🔴 60초를 넘길 수 있어 작업 id만 바로 돌려준다 — 끝·실패는 알림으로 오고 crawler_job_status·crawler_job_result로 읽는다. ' +
+        '🔴 기본은 결과를 남기지 않는다(휘발 — 결과는 메모리에 30분, 받은 파일은 수집이 끝나면 지운다). save를 켜거나 설정의 saveResult가 켜져 있으면 결과 파일·받은 파일을 데이터 폴더에 남기고 resultRetentionDays(0=영구, 생략 30일)를 따른다. 실제로 외부 사이트에 접속한다.',
       inputSchema: {
-        configName: z.string().optional(),
-        config: z.record(z.string(), z.unknown()).optional(),
+        configName: z.string(),
         args: z.record(z.string(), z.unknown()).optional().describe('URL 템플릿에 적용할 실행 인자'),
+        query: z.string().optional().describe('검색어 — args.query로 들어간다'),
+        save: z.boolean().optional().describe('결과를 남긴다(생략하면 설정의 saveResult, 그것도 없으면 휘발)'),
       },
     },
-    async (input) => guard(() => {
-      const job = app.startCrawl(input);
-      return { jobId: job.id, state: job.state };
-    }),
+    async (input) =>
+      guard(() => {
+        const job = app.startSaved(input);
+        return { jobId: job.id, state: job.state, persisted: job.persisted };
+      }),
   );
 
   server.registerTool(
@@ -100,7 +137,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
     {
       annotations: { readOnlyHint: true },
       title: '수집 결과',
-      description: '끝난 작업의 작은 결과 — 수집별 행 수·앞 몇 행과 전체가 든 파일 경로(file). 전체가 필요하면 그 파일을 읽는다. 아직 안 끝났으면 상태만 낸다.',
+      description: '끝난 작업의 작은 결과 — 수집별 행 수·앞 몇 행, 남긴(save) 작업이면 전체가 든 파일 경로(file). 휘발 작업은 파일이 없고 보관 시간(30분)이 지나면 resultGone에 까닭이 나온다. 아직 안 끝났으면 상태만 낸다.',
       inputSchema: { jobId: z.string() },
     },
     async ({ jobId }) => {

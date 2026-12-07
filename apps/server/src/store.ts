@@ -18,8 +18,14 @@ export interface JobRecord {
   createdAt: string;
   finishedAt: string | null;
   error: string | null;
-  /** 끝난 작업의 작은 요약(JSON 문자열) — 행 수 + 앞 몇 행 + 결과 파일 경로. */
+  /** 끝난 작업의 작은 요약(JSON 문자열) — 행 수 + 앞 몇 행 + 결과 파일 경로. 휘발 작업은 DB에 남기지 않아 `null`이다. */
   summary: string | null;
+  /** 결과를 남기는 작업인가. `false`면 휘발 — 결과·받은 파일이 메모리·임시 폴더에만 있다. */
+  persist: boolean;
+  /** 보존이 끝나는 시각. 영구(`resultRetentionDays` 0)이거나 휘발이면 `null`. */
+  expiresAt: string | null;
+  /** 보존 기간이 지나 결과·파일을 지운 작업이다. */
+  purged: boolean;
 }
 
 interface JobRow {
@@ -31,6 +37,9 @@ interface JobRow {
   finished_at: string | null;
   error: string | null;
   summary: string | null;
+  persist: number;
+  expires_at: string | null;
+  purged: number;
 }
 
 function toRecord(row: JobRow): JobRecord {
@@ -43,6 +52,9 @@ function toRecord(row: JobRow): JobRecord {
     finishedAt: row.finished_at,
     error: row.error,
     summary: row.summary,
+    persist: row.persist === 1,
+    expiresAt: row.expires_at,
+    purged: row.purged === 1,
   };
 }
 
@@ -60,6 +72,11 @@ export class Store {
         created_at TEXT NOT NULL, finished_at TEXT, error TEXT, summary TEXT
       );
     `);
+    // 먼저 만든 데이터 폴더도 열리게 새 칸을 덧붙인다.
+    const columns = (this.db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map((c) => c.name);
+    if (!columns.includes('persist')) this.db.exec('ALTER TABLE jobs ADD COLUMN persist INTEGER NOT NULL DEFAULT 1');
+    if (!columns.includes('expires_at')) this.db.exec('ALTER TABLE jobs ADD COLUMN expires_at TEXT');
+    if (!columns.includes('purged')) this.db.exec('ALTER TABLE jobs ADD COLUMN purged INTEGER NOT NULL DEFAULT 0');
     this.db
       .prepare(`UPDATE jobs SET state='failed', error='서버가 멈춰 작업이 끝나지 못했다', finished_at=? WHERE state IN ('queued','running')`)
       .run(new Date().toISOString());
@@ -85,20 +102,37 @@ export class Store {
     });
   }
 
-  insertJob(job: Pick<JobRecord, 'id' | 'title' | 'configName'>): JobRecord {
+  insertJob(job: Pick<JobRecord, 'id' | 'title' | 'configName' | 'persist'>): JobRecord {
     const createdAt = new Date().toISOString();
-    this.db.prepare(`INSERT INTO jobs (id, state, title, config_name, created_at) VALUES (?, 'queued', ?, ?, ?)`).run(job.id, job.title, job.configName, createdAt);
-    return { ...job, state: 'queued', createdAt, finishedAt: null, error: null, summary: null };
+    this.db
+      .prepare(`INSERT INTO jobs (id, state, title, config_name, created_at, persist) VALUES (?, 'queued', ?, ?, ?, ?)`)
+      .run(job.id, job.title, job.configName, createdAt, job.persist ? 1 : 0);
+    return { ...job, state: 'queued', createdAt, finishedAt: null, error: null, summary: null, expiresAt: null, purged: false };
   }
 
   markRunning(id: string): void {
     this.db.prepare(`UPDATE jobs SET state='running' WHERE id=?`).run(id);
   }
 
-  finishJob(id: string, result: { error: string } | { summary: unknown }): void {
+  /** 작업을 끝낸다. `summary`는 남기는 작업만 준다(휘발이면 `undefined` — DB에 결과를 쓰지 않는다). */
+  finishJob(id: string, result: { error: string } | { summary?: unknown; expiresAt?: string | null }): void {
     const finishedAt = new Date().toISOString();
     if ('error' in result) this.db.prepare(`UPDATE jobs SET state='failed', error=?, finished_at=? WHERE id=?`).run(result.error, finishedAt, id);
-    else this.db.prepare(`UPDATE jobs SET state='done', summary=?, finished_at=? WHERE id=?`).run(JSON.stringify(result.summary), finishedAt, id);
+    else
+      this.db
+        .prepare(`UPDATE jobs SET state='done', summary=?, expires_at=?, finished_at=? WHERE id=?`)
+        .run(result.summary === undefined ? null : JSON.stringify(result.summary), result.expiresAt ?? null, finishedAt, id);
+  }
+
+  /** 보존 기간이 지난, 아직 안 지운 작업이다. */
+  listExpired(now: Date): JobRecord[] {
+    const rows = this.db.prepare(`SELECT * FROM jobs WHERE persist=1 AND purged=0 AND expires_at IS NOT NULL AND expires_at <= ?`).all(now.toISOString()) as unknown as JobRow[];
+    return rows.map(toRecord);
+  }
+
+  /** 결과를 지웠다고 표시한다(작업 기록은 남는다). */
+  markPurged(id: string): void {
+    this.db.prepare(`UPDATE jobs SET summary=NULL, purged=1 WHERE id=?`).run(id);
   }
 
   getJob(id: string): JobRecord | undefined {

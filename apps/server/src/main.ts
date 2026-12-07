@@ -27,6 +27,9 @@ async function main(argv: string[]): Promise<void> {
   const port = Number(env.CRAWLER_PORT ?? env.HIVE_APP_PORT ?? DEFAULT_PORT);
   const app = new App({ env });
   console.error(`데이터 폴더: ${app.dataDir}`);
+  // 보존 기간이 지난 결과·휘발 시간이 지난 결과를 시작할 때와 한 시간마다 치운다.
+  app.sweep();
+  setInterval(() => app.sweep(), 60 * 60 * 1000).unref();
 
   const http = command === 'serve' || flags.includes('--with-http') ? await startHttpServer(app, port) : undefined;
   if (command === 'mcp') await createCrawlerMcpServer(app).connect(new StdioServerTransport());

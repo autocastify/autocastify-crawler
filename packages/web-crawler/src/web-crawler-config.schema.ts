@@ -162,6 +162,7 @@ interface ExtractionSpecInput {
   extractionSpecs?: ExtractionSpecInput[];
   discovery?: z.infer<typeof extraExtractionDiscoverySpecSchema>;
   description?: string;
+  download?: boolean;
 }
 
 const extractionSpecSchema: z.ZodType<ExtractionSpecInput> = z.lazy(() =>
@@ -177,6 +178,7 @@ const extractionSpecSchema: z.ZodType<ExtractionSpecInput> = z.lazy(() =>
     extractionSpecs: z.array(extractionSpecSchema).optional(),
     discovery: extraExtractionDiscoverySpecSchema.optional(),
     description: z.string().optional(),
+    download: z.boolean().optional(),
   }),
 );
 
@@ -273,6 +275,7 @@ export const webCrawlerConfigRequestSchema = z.object({
   browserOptions: browserOptionsSchema,
   maxConcurrency: z.number().min(1),
   resultRetentionDays: z.number().int().min(0).optional(),
+  saveResult: z.boolean().optional(),
   /** 못 찾은 실패를 추출 분석으로 넘길지. 생략하면 넘긴다. */
   reanalysisOnFailure: z.boolean().optional(),
   /** 직전 성공 결과와 같으면 저장을 건너뛸지. 생략하면 건너뛴다. */

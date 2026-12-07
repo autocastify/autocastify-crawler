@@ -2,7 +2,6 @@
  * @author Seok Kyun. Choi.
  * @since 2026-12-08
  */
-import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { App, InputError } from './app.js';
 
@@ -84,6 +83,11 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
 
   if (path === '/health' && method === 'GET') return send(res, 200, { ok: true });
   if (path === '/v1/configs' && method === 'GET') return send(res, 200, { configs: app.store.listConfigs() });
+  if (path === '/v1/configs/find' && method === 'GET') {
+    const q = new URL(req.url ?? '', 'http://x').searchParams;
+    const matches = app.findConfigs({ url: q.get('url') ?? undefined, host: q.get('host') ?? undefined, word: q.get('word') ?? undefined });
+    return send(res, 200, matches.length === 0 ? { result: '없음', matches } : { matches });
+  }
 
   const config = /^\/v1\/configs\/([^/]+)$/.exec(path);
   if (config) {
@@ -99,9 +103,15 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
   }
 
   if (path === '/v1/crawls' && method === 'GET') return send(res, 200, { jobs: app.listJobs() });
-  if (path === '/v1/crawls' && method === 'POST') {
-    const body = (await readBody(req)) as { configName?: string; config?: unknown; args?: Record<string, unknown> };
-    return send(res, 202, { id: app.startCrawl(body).id });
+  // 🔴 시험 수집(`try`)과 저장된 설정 수집(`saved`)은 다른 동작이다 — 이름을 가른다.
+  if (path === '/v1/crawls/try' && method === 'POST') {
+    const body = (await readBody(req)) as { config?: unknown; args?: Record<string, unknown> };
+    return send(res, 200, await app.tryCrawl({ config: body.config, ...(body.args === undefined ? {} : { args: body.args }) }));
+  }
+  if (path === '/v1/crawls/saved' && method === 'POST') {
+    const body = (await readBody(req)) as { configName?: string; args?: Record<string, unknown>; query?: string; save?: boolean };
+    if (typeof body.configName !== 'string') throw new InputError('configName이 필요하다');
+    return send(res, 202, { id: app.startSaved({ ...body, configName: body.configName }).id });
   }
 
   const job = /^\/v1\/crawls\/([^/]+)(\/result)?$/.exec(path);
@@ -109,10 +119,10 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
     const view = app.getJob(decodeURIComponent(job[1]));
     if (view === undefined) return send(res, 404, { error: 'not found' });
     if (job[2] === undefined) return send(res, 200, view);
-    if (view.summary === null) return send(res, 409, { error: `결과가 아직 없다(상태: ${view.state})`, state: view.state });
-    res.setHeader('content-type', 'application/json; charset=utf-8');
-    res.end(readFileSync(view.summary.file));
-    return;
+    if (view.resultGone !== null) return send(res, 410, { error: view.resultGone, state: view.state });
+    const full = app.readFullResult(view.id);
+    if (full === undefined) return send(res, 409, { error: `결과가 아직 없다(상태: ${view.state})`, state: view.state });
+    return send(res, 200, full);
   }
 
   send(res, 404, { error: 'not found' });

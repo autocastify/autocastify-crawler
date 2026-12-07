@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
 /** 데이터 폴더 아래 이름이다. SQLite·Chrome 프로필·결과 파일은 전부 이 폴더 아래에만 둔다. */
-export const DATA_LAYOUT = { db: 'crawler.db', profiles: 'profiles', results: 'results', downloads: 'downloads', corpus: 'extract-corpus', outbound: 'outbound' } as const;
+export const DATA_LAYOUT = { db: 'crawler.db', profiles: 'profiles', results: 'results', downloads: 'downloads', corpus: 'extract-corpus', outbound: 'outbound', tmp: 'tmp' } as const;
 
 /**
  * 데이터 폴더를 정한다. 순서: `CRAWLER_DATA_DIR` → `HIVE_APP_DATA`(아래 `crawler`) → OS 사용자 데이터 폴더.

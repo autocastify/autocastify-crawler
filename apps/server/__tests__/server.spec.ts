@@ -101,6 +101,9 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
   let notes: Notification[];
   let http: HttpHandle | undefined;
 
+  /** 설정을 저장하고 저장된 설정으로 수집을 낸다(남기는 쪽 — 기본 휘발은 c5.spec.ts가 본다). */
+  const start = (config: unknown = CONFIG, options: { save?: boolean; query?: string } = {}) => (app.saveConfig('a', config), app.startSaved({ configName: 'a', save: true, ...options }));
+
   const make = (execute: CrawlExecutor) => {
     app = new App({ dataDir: dir, env: {}, execute, notify: async (n) => void notes.push(n), log: () => undefined });
   };
@@ -119,7 +122,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
   it('시작은 작업 id를 바로 돌려주고, 끝나면 알림이 가고, 결과는 작게 + 전체는 파일에 있다', async () => {
     make(fakeExecutor(150));
     const started = Date.now();
-    const job = app.startCrawl({ config: CONFIG });
+    const job = start();
     expect(Date.now() - started).toBeLessThan(100);
     expect(job.state).toBe('queued');
     expect(notes).toHaveLength(0);
@@ -134,8 +137,8 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     expect(summary.collections[0]!.rowCount).toBe(7);
     expect(summary.collections[0]!.head).toHaveLength(5);
     expect(String(summary.collections[0]!.head[0]!.name ?? Object.values(summary.collections[0]!.head[0]!)[0]).length).toBeLessThan(250);
-    expect(summary.file.startsWith(dir)).toBe(true);
-    const full = JSON.parse(readFileSync(summary.file, 'utf8')) as { collections: { data: unknown[] }[] };
+    expect(summary.file!.startsWith(dir)).toBe(true);
+    const full = JSON.parse(readFileSync(summary.file!, 'utf8')) as { collections: { data: unknown[] }[] };
     expect(full.collections[0]!.data).toHaveLength(7);
   });
 
@@ -143,7 +146,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     make(async () => {
       throw new Error('접속 실패');
     });
-    const job = app.startCrawl({ config: CONFIG });
+    const job = start();
     await app.runner.idle();
     expect(app.getJob(job.id)).toMatchObject({ state: 'failed', error: '접속 실패' });
     expect(notes[0]).toMatchObject({ level: 'error', title: '수집 실패: 시험' });
@@ -152,15 +155,15 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
   it('프로필은 데이터 폴더 아래로 고정되어 실행기에 넘어간다', async () => {
     const seen: string[] = [];
     make(async ({ browserOptions }) => (seen.push(browserOptions.userDataDir ?? ''), []));
-    app.startCrawl({ config: { ...CONFIG, browserOptions: { userDataDir: '/etc/elsewhere' } } });
+    start({ ...CONFIG, browserOptions: { userDataDir: '/etc/elsewhere' } });
     await app.runner.idle();
     expect(seen[0]).toBe(join(dir, 'profiles', 'elsewhere'));
   });
 
   it('틀린 설정·없는 설정 이름은 거절한다', () => {
     make(fakeExecutor(0));
-    expect(() => app.startCrawl({ config: { title: 'x' } })).toThrow('설정이 맞지 않다');
-    expect(() => app.startCrawl({ configName: 'nope' })).toThrow('저장된 설정이 없다');
+    expect(() => app.saveConfig('a', { title: 'x' })).toThrow('설정이 맞지 않다');
+    expect(() => app.startSaved({ configName: 'nope' })).toThrow('저장된 설정이 없다');
     expect(() => app.saveConfig('../x', CONFIG)).toThrow('설정 이름');
   });
 
@@ -174,7 +177,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     expect((await call('/v1/configs/a', { method: 'PUT', body: JSON.stringify(CONFIG) })).status).toBe(200);
     expect(((await (await call('/v1/configs')).json()) as { configs: unknown[] }).configs).toHaveLength(1);
 
-    const started = await call('/v1/crawls', { method: 'POST', body: JSON.stringify({ configName: 'a' }) });
+    const started = await call('/v1/crawls/saved', { method: 'POST', body: JSON.stringify({ configName: 'a', save: true }) });
     expect(started.status).toBe(202);
     const { id } = (await started.json()) as { id: string };
     expect(((await (await call(`/v1/crawls/${id}/result`)).json()) as { state: string }).state).toMatch(/queued|running/);
@@ -183,7 +186,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
     const result = (await (await call(`/v1/crawls/${id}/result`)).json()) as { collections: { data: unknown[] }[] };
     expect(result.collections[0]!.data).toHaveLength(7);
 
-    expect((await call('/v1/crawls', { method: 'POST', body: '{' })).status).toBe(400);
+    expect((await call('/v1/crawls/saved', { method: 'POST', body: '{' })).status).toBe(400);
     // 브라우저가 보낸 요청(Origin)과 엉뚱한 Host는 거절한다.
     expect((await call('/health', { headers: { origin: 'http://evil.example' } })).status).toBe(403);
     // fetch는 Host를 못 바꾸므로 http.request로 직접 보낸다.
@@ -205,7 +208,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
 
     const tools = (await client.listTools()).tools;
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ['crawler_config_list', 'crawler_config_save', 'crawler_crawl_start', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status'].sort(),
+      ['crawler_config_find', 'crawler_config_list', 'crawler_config_save', 'crawler_crawl_saved', 'crawler_crawl_try', 'crawler_job_list', 'crawler_job_result', 'crawler_job_status'].sort(),
     );
     const writes = tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort();
     expect(writes).toEqual([...WRITE_TOOLS].sort());
@@ -214,7 +217,7 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
 
     const text = (r: unknown) => ((r as { content: { text: string }[] }).content[0]!.text);
     await client.callTool({ name: 'crawler_config_save', arguments: { name: 'a', config: CONFIG } });
-    const { jobId } = JSON.parse(text(await client.callTool({ name: 'crawler_crawl_start', arguments: { configName: 'a' } }))) as { jobId: string };
+    const { jobId } = JSON.parse(text(await client.callTool({ name: 'crawler_crawl_saved', arguments: { configName: 'a', save: true } }))) as { jobId: string };
     expect(JSON.parse(text(await client.callTool({ name: 'crawler_job_status', arguments: { jobId } }))).state).toMatch(/queued|running/);
     await app.runner.idle();
     const result = JSON.parse(text(await client.callTool({ name: 'crawler_job_result', arguments: { jobId } })));

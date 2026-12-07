@@ -8,6 +8,7 @@ import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from './constant.js';
 import { browserLaunchEnv, isDisplayLaunchFailure, shouldForceHeadless } from './display.js';
 import type {
   BrowserBox,
+  BrowserCookie,
   BrowserFailedRequest,
   BrowserLauncher,
   BrowserOptions,
@@ -272,6 +273,11 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
 
   async close(): Promise<void> {
     await this.browser.close();
+  }
+
+  async cookies(): Promise<BrowserCookie[]> {
+    const cookies = await this.browser.cookies();
+    return cookies.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure }));
   }
 
   async newPage(): Promise<CrawlerPage> {

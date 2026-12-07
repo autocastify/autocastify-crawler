@@ -46,23 +46,47 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 설정에 적힌 `browserOptions.userDataDir`는 경로가 아니라 **프로필 이름**으로만 쓴다(마지막 이름만 취해 데이터 폴더의 `profiles/<이름>`). 로그인 상태를 지키려는 프로필은 같은 이름을 쓰면 된다.
 
-## 수집 흐름 — 작업 id → 알림 → 결과 읽기
+## 수집 흐름 — 찾기 → 수집 → 알림 → 결과 읽기
 
-수집은 60초를 넘을 수 있어 **언제나 작업**으로 돈다. 시작하면 작업 id를 바로 돌려주고, 끝·실패는 하이브 알림으로 가며, 결과는 따로 읽는다. 결과는 작게 — 수집별 행 수·앞 5행·전체가 든 파일 경로(`results/<id>.json`)다. 작업은 한 번에 하나씩 차례로 돈다(Chrome 프로필을 나눠 쓴다).
+**저장된 설정으로 수집(`saved`)과 저장 전 시험 수집(`try`)은 다른 동작이다.**
 
-HTTP:
+- `try` — 설정 본문을 지금 돌려 결과를 바로 돌려준다. 아무것도 저장하지 않고 상한(후속 쪽 2·행 50·60초)이 걸린다.
+- `saved` — 저장된 설정 **이름** + 주소 인자(`args`)·검색어(`query`, 주소 템플릿의 `${query}`)로 수집한다. 60초를 넘길 수 있어 **언제나 작업**으로 돈다 — 작업 id를 바로 돌려주고, 끝·실패는 하이브 알림으로 가며, 결과는 따로 읽는다. 작업은 한 번에 하나씩 차례로 돈다(Chrome 프로필을 나눠 쓴다).
+- 설정 찾기 — 주소(`url`)·호스트(`host`)·낱말(`word`)로 저장된 설정을 찾는다. 모델을 부르지 않는다. 주소가 설정의 주소 템플릿에 맞으면 3점, 같은 호스트 2점, 낱말이 이름·제목·주소에 있으면 1점이고 높은 순이다. 맞는 것이 없으면 「없음」.
+
+### 기본 휘발 · 저장 · 보존
+
+`saved` 수집은 **기본이 휘발**이다 — 결과를 DB·디스크에 쓰지 않고 메모리에 30분만 둔다(서버가 다시 뜨면 없다). 호출 인자 `save: true`나 설정의 `saveResult: true`를 켜면 결과 파일(`results/<작업 id>.json`)을 남긴다. 호출 인자가 설정보다 우선한다.
+
+남긴 결과는 설정의 `resultRetentionDays`를 따른다 — **0이면 영구, 생략하면 30일**. 보존 기간이 지난 결과·받은 파일은 서버가 시작할 때와 한 시간마다 지운다(작업 기록은 `purged`로 남는다). 읽을 수 없는 결과는 `resultGone`에 까닭이 나온다.
+
+결과는 작게 — 수집별 행 수·앞 5행·(남긴 작업이면) 전체가 든 파일 경로다.
+
+### 파일 받기
+
+`FILE`·`IMAGE` 칸(`extractionSpecs`)에 `"download": true`를 주면 그 칸의 주소로 파일을 실제로 받는다. **수집한 브라우저의 로그인(쿠키) 그대로** 받는다(브라우저를 닫기 직전에 쿠키를 읽는다 — 세션 쿠키도 포함. 브라우저 없는 HTML·RSS 소스는 쿠키가 없다). 파일 하나는 50MB까지, 같은 주소는 한 번만 받는다.
+
+- 저장 수집 — `downloads/<작업 id>/`에 받아 두고 보존 기간 뒤 지운다.
+- 휘발 수집 — `tmp/<작업 id>/`에 받고 **수집이 끝나면 지운다**(크기·해시 확인용 — 파일이 필요하면 `save`).
+- 결과 행에는 원래 주소(절대 주소)가 그 칸에, 로컬 경로가 `<dataKey>_localPath` 칸에, 못 받았으면 `<dataKey>_downloadError` 칸에 사유가 들어간다. 파일을 못 받아도 수집은 실패하지 않는다.
+
+### HTTP
 
 | 요청 | 뜻 |
 |---|---|
 | `GET /health` | 살아 있음 |
 | `PUT /v1/configs/:name` · `GET /v1/configs[/:name]` | 설정 저장·조회 |
-| `POST /v1/crawls` `{configName \| config, args?}` → `202 {id}` | 수집 시작 |
+| `GET /v1/configs/find?url=&host=&word=` | 설정 찾기 |
+| `POST /v1/crawls/try` `{config, args?}` | 저장 전 시험 수집(바로 결과) |
+| `POST /v1/crawls/saved` `{configName, args?, query?, save?}` → `202 {id}` | 저장된 설정으로 수집 |
 | `GET /v1/crawls` · `GET /v1/crawls/:id` | 작업 목록·상태(+작은 결과) |
-| `GET /v1/crawls/:id/result` | 전체 결과 |
+| `GET /v1/crawls/:id/result` | 전체 결과(휘발·보존 기간이 지났으면 `410`) |
 
 브라우저가 보낸 요청(`Origin` 있음)과 `127.0.0.1`·`localhost` 밖의 `Host`는 거절한다.
 
-MCP 도구: `crawler_config_list` · `crawler_config_save`(쓰기) · `crawler_crawl_start`(쓰기) · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 둘을 표시한다.
+### MCP 도구
+
+`crawler_config_list` · `crawler_config_find` · `crawler_config_save`(쓰기) · `crawler_crawl_try` · `crawler_crawl_saved`(쓰기) · `crawler_job_status` · `crawler_job_result` · `crawler_job_list`. `hive-app.json`의 `actions_write`가 쓰기 둘을 표시한다.
 
 ## 하이브 앱으로 설치
 
@@ -71,9 +95,10 @@ MCP 도구: `crawler_config_list` · `crawler_config_save`(쓰기) · `crawler_c
 ## 시험
 
 ```bash
-pnpm test                                   # 패키지·서버 시험
-node apps/server/scripts/test-site.mjs      # 시험 사이트(/ · /slow?ms=N) — 수집기에 AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK=true를 준다
+pnpm test      # 패키지·서버 시험 — 서버 시험은 시험 사이트를 스스로 띄운다(apps/server/__tests__/helpers/test-site.ts)
 ```
+
+시험 사이트는 사설 주소라 수집기가 막는다 — 시험은 `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK=true`를 준다.
 
 ## 맥·윈도우
 
