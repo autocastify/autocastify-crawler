@@ -121,10 +121,16 @@ describe('수집 서버 — 작업 id → 알림 → 결과 읽기', () => {
   });
 
   it('시작은 작업 id를 바로 돌려주고, 끝나면 알림이 가고, 결과는 작게 + 전체는 파일에 있다', async () => {
-    make(fakeExecutor(150));
-    const started = Date.now();
+    // 벽시계 대신 상태로 판정한다 — start가 돌아온 시점에 실행기가 아직 끝나지 않았어야 「바로 돌려준다」다.
+    const inner = fakeExecutor(150);
+    let finished = 0;
+    make(async (...args) => {
+      const out = await inner(...args);
+      finished += 1;
+      return out;
+    });
     const job = start();
-    expect(Date.now() - started).toBeLessThan(100);
+    expect(finished).toBe(0);
     expect(job.state).toBe('queued');
     expect(notes).toHaveLength(0);
 
