@@ -10,7 +10,6 @@ import {
   DefaultWebCrawlerResultTransformer,
   executeWebCrawler,
   isSafeCrawlUrl,
-  judgeCollections,
   payloadToCollections,
   PuppeteerBrowserLauncher,
   type BrowserLauncher,
@@ -21,13 +20,23 @@ import {
   type WebCrawlerConfig,
 } from '@autocast/web-crawler';
 import { DATA_LAYOUT, resolveProfileDir } from './data-dir.js';
-import { classifyFailure, ShapeMismatchError, type FailureKind } from './failure.js';
+import { classifyFailure, judgeResults, ShapeMismatchError, type FailureKind } from './failure.js';
 import { downloadFiles, downloadKeys, type DownloadedFile, type ProfileCookie } from './file-download.js';
 import type { Notifier } from './notify.js';
 import type { JobRecord, Store } from './store.js';
 
 /** 요약에 싣는 앞 행 수. 결과 전체는 파일에 있다. */
 export const SUMMARY_HEAD_ROWS = 5;
+/** 결과를 작게 낼 때의 앞 행 수(계약 — 최대 5행). */
+export const HEAD_ROWS = 5;
+/** 결과를 작게 낼 때 값 한 칸을 자르는 길이(계약 — 칸당 120자). */
+const HEAD_VALUE_MAX = 120;
+
+/** 값 한 칸을 {@link HEAD_VALUE_MAX}자로 자른다. */
+export function clipCell(value: unknown): unknown {
+  return typeof value === 'string' && value.length > HEAD_VALUE_MAX ? `${value.slice(0, HEAD_VALUE_MAX)}…` : value;
+}
+
 /** 요약의 칸 값이 이보다 길면 잘라 싣는다(전체는 파일에 있다). */
 const SUMMARY_VALUE_MAX = 200;
 /** 저장하되 보존 일수를 안 준 설정의 보존 일수다. 영구는 `resultRetentionDays: 0`으로 따로 준다. */
@@ -286,7 +295,7 @@ export class JobRunner {
    * 값 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행은 끌 수 없다).
    */
   private judge(config: WebCrawlerConfig, results: CollectionResult[]): void {
-    const problems = judgeCollections(results, config.collectionConfigs, config.shapeCheck ?? true);
+    const problems = judgeResults(results, config.collectionConfigs, config.shapeCheck ?? true);
     if (problems.length > 0) throw new ShapeMismatchError(problems);
   }
 

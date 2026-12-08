@@ -2,7 +2,7 @@
  * @author Seok Kyun. Choi.
  * @since 2026-12-08
  */
-import type { NavigationObservation } from '@autocast/web-crawler';
+import { evaluateResultQuality, judgeCollections, type CollectionConfig, type CollectionResult, type NavigationObservation } from '@autocast/web-crawler';
 
 /**
  * 실패의 까닭이다(하이브 동작 계약 v0의 `cause` 이름과 같다) — 호출자(사람·AI)가 다음에 무엇을 할지가 까닭마다 다르다.
@@ -22,6 +22,37 @@ export class ShapeMismatchError extends Error {
   constructor(readonly problems: string[]) {
     super(`수집 결과가 성공이 아니다: ${problems.join(' / ')}`);
   }
+}
+
+/** 실패 까닭마다 호출자가 다음에 할 일 — 계약 오류의 `hint`다. */
+export const FAILURE_HINTS: Record<string, string> = {
+  structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인).',
+  login_required: '로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
+  captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
+  blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
+  timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',
+  cancelled: '취소한 작업이다 — 필요하면 다시 시작한다.',
+  not_found: '이름·id를 find_config·config_get으로 다시 찾는다.',
+  app_busy: '그 프로필을 쓰는 수집이 끝나길 기다리거나 열린 세션을 profile_close 한다.',
+};
+
+/**
+ * 🔴 수집 결과가 성공인지 가린다 — 수집 작업과 시험 수집이 **같은 판정**을 쓴다. 문제가 없으면 빈 목록.
+ * 0행 · 값 꼴 어긋남(`shapeCheck`) · 칸 전부 빔(선택자가 안 맞은 것) · 설정 `quality`의 `onViolation: 'fail'`을 어긴 것.
+ */
+export function judgeResults(results: CollectionResult[], configs: CollectionConfig[], shapeCheck = true): string[] {
+  const problems = judgeCollections(results, configs, shapeCheck);
+  for (const collection of results) {
+    const label = collection.dataName || collection.dataKey;
+    const rows = collection.extractions;
+    if (rows.length === 0) continue;
+    const seen = new Map<string, boolean>();
+    for (const row of rows)
+      for (const item of row) seen.set(item.dataKey, (seen.get(item.dataKey) ?? true) && (item.dataValue === null || item.dataValue === undefined || item.dataValue.trim() === ''));
+    for (const [key, allEmpty] of seen) if (allEmpty) problems.push(`「${label}」${key} 칸이 ${rows.length}행 모두 비어 있다(선택자가 페이지와 맞는지 본다)`);
+  }
+  problems.push(...evaluateResultQuality(results, configs).violations);
+  return [...new Set(problems)];
 }
 
 const CAPTCHA = /captcha|캡차|recaptcha|hcaptcha|turnstile|cf-mitigated|are you (a )?human|로봇이 아닙니다/i;

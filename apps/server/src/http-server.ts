@@ -4,6 +4,8 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { App, InputError } from './app.js';
+import { CrawlFailure } from './errors.js';
+import { FAILURE_HINTS } from './failure.js';
 
 const BODY_LIMIT = 4 * 1024 * 1024;
 
@@ -53,6 +55,7 @@ export async function startHttpServer(app: App, port: number, log: (message: str
   const server: Server = createServer((req, res) => {
     handle(app, () => actualPort, req, res).catch((error: unknown) => {
       if (error instanceof InputError) return send(res, error.cause === 'not_found' ? 404 : 400, { ok: false, cause: error.cause, message: error.message, hint: error.hint ?? '', error: error.message });
+      if (error instanceof CrawlFailure) return send(res, 422, { ok: false, cause: error.kind, message: error.message, hint: FAILURE_HINTS[error.kind] ?? '', error: error.message });
       log(`요청 처리 실패: ${error instanceof Error ? error.message : String(error)}`);
       send(res, 500, { error: 'internal error' });
     });

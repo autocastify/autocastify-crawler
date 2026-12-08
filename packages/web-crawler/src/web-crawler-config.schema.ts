@@ -208,7 +208,7 @@ const collectionConfigSchema = z.object({
     .object({ urlPattern: z.string().min(1), maxCount: z.number().int().positive().max(50).optional() })
     .optional(),
   extractionSpecs: z.array(extractionSpecSchema),
-  paginationSpec: paginationSpecSchema.optional(),
+  paginationSpec: paginationSpecSchema.optional().describe('다음 쪽으로 넘기는 규칙. 🔴 source.type이 BROWSER(생략 포함)일 때만 쓴다 — HTML·RSS·JSON 소스에 주면 거절된다.'),
   filterSpecs: z.array(filterSpecSchema).optional(),
   macroSpecs: z.array(macroSpecSchema).optional(),
   valueShapes: z

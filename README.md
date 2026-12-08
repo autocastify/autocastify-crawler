@@ -75,7 +75,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | `timeout` | 시간 초과 |
 | `error` | 그 밖의 오류 |
 
-🔴 **0행·꼴 어긋남은 성공이 아니다.** 꼴 검사는 설정의 `collectionConfigs[].valueShapes`(칸별 종류 text·number·date·url, 글자 수 범위, 빈 값 비율 상한)를 수집마다 대조한다. 값은 **설정을 만들 때 본 견본 행**에서 뽑는다 — 시험 수집(`try_collect`) 응답의 `suggestedValueShapes`를 설정에 넣어 저장한다. 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행 실패는 끌 수 없다). 값의 30%를 넘게 어긋나야 실패다.
+🔴 **0행·꼴 어긋남은 성공이 아니다.** 꼴 검사는 설정의 `collectionConfigs[].valueShapes`(칸별 종류 text·number·date·url, 글자 수 범위, 빈 값 비율 상한)를 수집마다 대조한다. 값은 **설정을 만들 때 본 견본 행**에서 뽑는다 — 시험 수집(`try_collect`) 응답의 `suggestedValueShapes`를 설정에 넣어 저장한다. 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행 실패는 끌 수 없다). 설정의 `timeout`(기본 30000)·`maxConcurrency`(기본 1)는 생략해도 서버가 채운다. `paginationSpec`은 `source.type` BROWSER에서만 쓴다. 값의 30%를 넘게 어긋나야 실패다.
 
 ### 사람 브라우저 길
 
@@ -130,7 +130,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | `config_get {config_id?}` | 읽기 | 설정 본문, `config_id`가 없으면 목록 |
 | `save_config {config, config_id?}` | **쓰기** | 설정 저장 → `{config_id, version}`(덮어쓸 때마다 버전이 오른다). 삭제 동작은 없다 |
 | `find_config {url?\|host?\|terms?[]}` | 읽기 | `{matches:[{config_id,name,hosts,url_template,args,human_browser,last_ok_at}]}`, 없으면 `[]` |
-| `try_collect {config, args?}` | 읽기 | 저장 전 시험 수집(저장 없음·상한) |
+| `try_collect {config, args?}` | 읽기 | 저장 전 시험 수집(저장 없음·상한). 수집 작업과 같은 판정 — 0행·칸 전부 빔·값 꼴·`quality`를 어기면 `{ok:false,cause:"structure_changed"}`. 결과는 `rows_total` + 앞 5행(칸당 120자) + `suggestedValueShapes` |
 | `collect {config_id, args?, max_pages?}` | 읽기 | 휘발 수집 — 작업 id만 바로 돌려준다. 결과는 메모리에 **1시간** |
 | `collect_save {config_id, args?, max_pages?, retention_days}` | **쓰기** | 결과·받은 파일을 남기는 수집(`retention_days` N일, 0=영구) |
 | `job_status {job_id}` | 읽기 | 상태와 실패 까닭 |

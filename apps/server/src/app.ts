@@ -5,11 +5,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
-import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, isSafeCrawlUrl, previewWebCrawler, webCrawlerConfigRequestSchema, type PreviewResult, type WebCrawlerConfig } from '@autocast/web-crawler';
+import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, isSafeCrawlUrl, previewWebCrawler, webCrawlerConfigRequestSchema, type CollectionResult, type NavigationObservation, type WebCrawlerConfig } from '@autocast/web-crawler';
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
-import { DEFAULT_MAX_PARALLEL, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
+import { clipCell, DEFAULT_MAX_PARALLEL, HEAD_ROWS, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
-import { InputError } from './errors.js';
+import { CrawlFailure, InputError } from './errors.js';
+import { classifyFailure, judgeResults, ShapeMismatchError } from './failure.js';
 import { ProfileSessions, type ProfileAct } from './profile-sessions.js';
 import type { BrowserLauncher } from '@autocast/browser';
 import { createNotifier, type Notifier } from './notify.js';
@@ -50,6 +51,24 @@ function dirSize(dir: string): number {
 function parseMaxParallel(raw: string | undefined): number {
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 ? n : DEFAULT_MAX_PARALLEL;
+}
+
+/** 설정이 안 적으면 쓰는 값 — 수집기는 둘 다 없어도 돈다. 설정이 짧아지도록 파싱 전에 채운다(`config_schema`도 필수로 적지 않는다). */
+export const CONFIG_DEFAULTS = { timeout: 30000, maxConcurrency: 1 } as const;
+
+/** 설정 본문이 객체이면 {@link CONFIG_DEFAULTS}를 채운 사본을 낸다. 객체가 아니면 그대로(스키마가 거절한다). */
+function withDefaults(config: unknown): unknown {
+  return typeof config === 'object' && config !== null && !Array.isArray(config) ? { ...CONFIG_DEFAULTS, ...(config as object) } : config;
+}
+
+/** 시험 수집 결과다 — 행 수 + 앞 몇 행만 낸다(시험은 저장하지 않으므로 전 행·파일 경로는 없다). */
+export interface TryResult {
+  title: string;
+  url: string;
+  elapsedMs: number;
+  rows_total: number;
+  collections: { dataKey: string; dataName: string; rowCount: number; headers: unknown[]; head: Record<string, unknown>[] }[];
+  suggestedValueShapes: Record<string, ReturnType<typeof inferValueShapesFromTable>>;
 }
 
 /** 작업 상태 응답이다 — 요약은 JSON으로 풀어 싣는다. */
@@ -134,13 +153,13 @@ export class App {
   /** 설정을 검사해 이름으로 저장한다. 모양이 틀리면 {@link InputError}. */
   saveConfig(name: string, config: unknown): number {
     if (!/^[\w.-]{1,64}$/.test(name)) throw new InputError('설정 이름은 영문·숫자·_.- 1~64자여야 한다');
-    const parsed = webCrawlerConfigRequestSchema.safeParse(config);
+    const parsed = webCrawlerConfigRequestSchema.safeParse(withDefaults(config));
     if (!parsed.success) throw new InputError(`설정이 맞지 않다: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
     return this.store.saveConfig(name, parsed.data);
   }
 
   private parse(config: unknown): WebCrawlerConfig {
-    const parsed = webCrawlerConfigRequestSchema.safeParse(config);
+    const parsed = webCrawlerConfigRequestSchema.safeParse(withDefaults(config));
     if (!parsed.success) throw new InputError(`설정이 맞지 않다: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
     return parsed.data as WebCrawlerConfig;
   }
@@ -168,11 +187,45 @@ export class App {
   /**
    * 🔴 저장 전 시험 수집(`crawl_try`) — 설정 본문으로 지금 돌려 결과를 바로 돌려준다. 아무것도 저장하지 않고 상한이 걸린다(첫 몇 쪽·50행·60초).
    * 저장된 설정으로 수집하는 {@link startSaved}와 다른 동작이다.
+   * 🔴 수집 작업과 **같은 성공 판정**({@link judgeResults})을 태운다 — 0행·칸 전부 빔·값 꼴·`quality`를 어기면 {@link CrawlFailure}(`structure_changed`)다.
+   * 결과는 작게 낸다 — 행 수 + 앞 {@link HEAD_ROWS}행(칸당 120자).
    */
-  async tryCrawl(input: { config: unknown; args?: Record<string, unknown> }): Promise<PreviewResult & { suggestedValueShapes: Record<string, ReturnType<typeof inferValueShapesFromTable>> }> {
-    const preview = await previewWebCrawler({ config: this.parse(input.config), ...(input.args === undefined ? {} : { args: input.args }), browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') }, requestGuard: (url) => isSafeCrawlUrl(url) });
-    // 견본 행에서 뽑은 값 꼴 — 설정의 collectionConfigs[].valueShapes에 넣어 저장하면 수집마다 대조한다.
-    return { ...preview, suggestedValueShapes: Object.fromEntries(preview.collections.map((c) => [c.dataKey, inferValueShapesFromTable(c.data)])) };
+  async tryCrawl(input: { config: unknown; args?: Record<string, unknown> }): Promise<TryResult> {
+    const config = this.parse(input.config);
+    let raw: CollectionResult[] = [];
+    let preview;
+    try {
+      preview = await previewWebCrawler({
+        config,
+        ...(input.args === undefined ? {} : { args: input.args }),
+        browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') },
+        requestGuard: (url) => isSafeCrawlUrl(url),
+        onCollections: (collections) => (raw = collections),
+      });
+    } catch (error) {
+      throw new CrawlFailure(error instanceof Error ? error.message : String(error), classifyFailure(error));
+    }
+    const problems = judgeResults(raw, config.collectionConfigs, config.shapeCheck ?? true);
+    if (problems.length > 0) {
+      const observations: NavigationObservation[] = preview.collections.flatMap((c) => (c.requestedUrl === undefined || c.finalUrl === undefined ? [] : [{ dataKey: c.dataKey, requestedUrl: c.requestedUrl, finalUrl: c.finalUrl, statusCode: c.statusCode ?? null }]));
+      const error = new ShapeMismatchError(problems);
+      throw new CrawlFailure(error.message, classifyFailure(error, observations));
+    }
+    return {
+      title: preview.title,
+      url: preview.url,
+      elapsedMs: preview.elapsedMs,
+      rows_total: preview.totalRowCount,
+      collections: preview.collections.map((c) => ({
+        dataKey: c.dataKey,
+        dataName: c.dataName,
+        rowCount: c.rowCount,
+        headers: c.headers as unknown[],
+        head: c.data.slice(0, HEAD_ROWS).map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, clipCell(v)]))),
+      })),
+      // 견본 행에서 뽑은 값 꼴 — 설정의 collectionConfigs[].valueShapes에 넣어 저장하면 수집마다 대조한다.
+      suggestedValueShapes: Object.fromEntries(preview.collections.map((c) => [c.dataKey, inferValueShapesFromTable(c.data)])),
+    };
   }
 
   /**

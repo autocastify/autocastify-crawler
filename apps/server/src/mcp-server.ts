@@ -7,8 +7,10 @@ import { dirname } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { buildWebCrawlerConfigJsonSchema } from '@autocast/web-crawler';
 import { z } from 'zod';
-import { App, InputError, type JobView } from './app.js';
-import { VOLATILE_TTL_MS } from './job-runner.js';
+import { App, CONFIG_DEFAULTS, InputError, type JobView } from './app.js';
+import { CrawlFailure } from './errors.js';
+import { classifyFailure, FAILURE_HINTS } from './failure.js';
+import { clipCell, HEAD_ROWS, VOLATILE_TTL_MS } from './job-runner.js';
 
 function json(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
@@ -21,21 +23,7 @@ class JobFailure extends Error {
   }
 }
 
-const HINTS: Record<string, string> = {
-  structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인).',
-  login_required: '로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
-  captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
-  blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
-  timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',
-  cancelled: '취소한 작업이다 — 필요하면 다시 시작한다.',
-  not_found: '이름·id를 find_config·config_get으로 다시 찾는다.',
-  app_busy: '그 프로필을 쓰는 수집이 끝나길 기다리거나 열린 세션을 profile_close 한다.',
-};
 
-/** 휘발 결과의 값 한 칸을 자르는 길이(계약 — 칸당 120자). */
-const HEAD_VALUE_MAX = 120;
-/** `job_result`의 앞 행 수(계약 — 최대 5행). */
-const HEAD_ROWS = 5;
 /** `result_page`가 한 번에 주는 행 수 상한(계약). */
 const PAGE_LIMIT_MAX = 200;
 
@@ -48,15 +36,20 @@ function deriveConfigId(config: Record<string, unknown>): string {
   return slug.length >= 3 ? slug : `config-${createHash('sha1').update(title).digest('hex').slice(0, 10)}`;
 }
 
-function clipCell(value: unknown): unknown {
-  return typeof value === 'string' && value.length > HEAD_VALUE_MAX ? `${value.slice(0, HEAD_VALUE_MAX)}…` : value;
-}
-
 /**
  * `config_schema`의 `schema` — 실제 설정 스키마에서 만든다. 이 서버는 안드로이드·AI 구현을 꽂지 않으므로 그 칸은 뺀다.
  * 🔴 구현을 꽂으면 아래 옵션을 켠다(수집이 안 되는 칸을 AI 세션이 쓰지 않게).
  */
-export const CONFIG_SCHEMA = buildWebCrawlerConfigJsonSchema({ android: false, ai: false });
+export const CONFIG_SCHEMA = relaxDefaults(buildWebCrawlerConfigJsonSchema({ android: false, ai: false }));
+
+/** `timeout`·`maxConcurrency`는 안 적으면 서버가 기본값을 채운다 — 스키마에서 필수 표시를 빼고 기본값을 적는다. */
+function relaxDefaults(schema: Record<string, unknown>): Record<string, unknown> {
+  const properties = { ...(schema.properties as Record<string, Record<string, unknown>>) };
+  properties.timeout = { ...properties.timeout, default: CONFIG_DEFAULTS.timeout, description: `밀리초. 생략하면 ${CONFIG_DEFAULTS.timeout}` };
+  properties.maxConcurrency = { ...properties.maxConcurrency, default: CONFIG_DEFAULTS.maxConcurrency, description: `동시 수집 수. 생략하면 ${CONFIG_DEFAULTS.maxConcurrency}` };
+  const required = (schema.required as string[] | undefined)?.filter((name) => name !== 'timeout' && name !== 'maxConcurrency');
+  return { ...schema, properties, ...(required === undefined ? {} : { required }) };
+}
 
 /** `config_schema`의 예시 — 시험이 스키마 검사를 통과하는지 본다. */
 export const CONFIG_EXAMPLES = [
@@ -85,10 +78,13 @@ export const CONFIG_EXAMPLES = [
 function contractFail(error: unknown) {
   if (error instanceof JobFailure) {
     const cause = error.job.failureKind ?? 'error';
-    return json({ ok: false, cause, message: error.message, hint: HINTS[cause] ?? '', job_id: error.job.id });
+    return json({ ok: false, cause, message: error.message, hint: FAILURE_HINTS[cause] ?? '', job_id: error.job.id });
   }
   if (error instanceof InputError) return json({ ok: false, cause: error.cause, message: error.message, hint: error.hint ?? '' });
-  throw error;
+  if (error instanceof CrawlFailure) return json({ ok: false, cause: error.kind, message: error.message, hint: FAILURE_HINTS[error.kind] ?? '' });
+  // 그 밖의 오류도 SDK 오류 글로 나가지 않게 같은 꼴로 낸다.
+  const cause = classifyFailure(error);
+  return json({ ok: false, cause, message: error instanceof Error ? error.message : String(error), hint: FAILURE_HINTS[cause] ?? '' });
 }
 
 /** 쓰기 동작의 이름이다 — `hive-app.json`의 `actions_write`와 같아야 한다(시험이 대조한다). */
@@ -368,7 +364,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
           created_at: job.createdAt,
           finished_at: job.finishedAt,
           saved: job.persisted,
-          ...(failed ? { cause, message: job.error, hint: HINTS[cause] ?? '' } : {}),
+          ...(failed ? { cause, message: job.error, hint: FAILURE_HINTS[cause] ?? '' } : {}),
         };
       }),
   );

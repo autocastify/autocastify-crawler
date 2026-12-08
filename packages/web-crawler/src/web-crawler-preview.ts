@@ -128,6 +128,8 @@ export interface PreviewWebCrawlerOptions {
    * `engine`이면 저장된 계획으로 뽑고, **같은 DOM에서 설정 방식도 함께 돌려** 나란히 낸다.
    */
   extractor?: ExtractorKind;
+  /** 추출이 끝난 원본 수집 결과를 받는다 — 호출자가 수집 작업과 같은 성공 판정을 태우려고 쓴다. */
+  onCollections?: (collections: CollectionResult[]) => void;
 }
 
 /**
@@ -294,6 +296,7 @@ export async function previewWebCrawler({
   browserOptions,
   requestGuard,
   extractor = 'config',
+  onCollections,
 }: PreviewWebCrawlerOptions): Promise<PreviewResult> {
   const draft = applyPreviewLimits({ ...config, args });
   const navigations = new Map<string, NavigationObservation>();
@@ -316,6 +319,8 @@ export async function previewWebCrawler({
         }
       : {}),
   });
+
+  onCollections?.(collections);
 
   return toPreviewResult({
     draft,
