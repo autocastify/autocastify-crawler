@@ -4,7 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
+import { ChromeNotFoundError, SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
 import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, isSafeCrawlUrl, previewWebCrawler, webCrawlerConfigRequestSchema, type CollectionResult, type NavigationObservation, type WebCrawlerConfig } from '@autocast/web-crawler';
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
 import { clipCell, DEFAULT_MAX_PARALLEL, HEAD_ROWS, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
@@ -203,7 +203,7 @@ export class App {
         onCollections: (collections) => (raw = collections),
       });
     } catch (error) {
-      throw new CrawlFailure(error instanceof Error ? error.message : String(error), classifyFailure(error));
+      throw new CrawlFailure(error instanceof Error ? error.message : String(error), classifyFailure(error), error instanceof ChromeNotFoundError ? error.hint : undefined);
     }
     const problems = judgeResults(raw, config.collectionConfigs, config.shapeCheck ?? true);
     if (problems.length > 0) {

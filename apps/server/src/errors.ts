@@ -9,6 +9,7 @@ export class CrawlFailure extends Error {
   constructor(
     message: string,
     readonly kind: FailureKind,
+    readonly hint?: string,
   ) {
     super(message);
   }

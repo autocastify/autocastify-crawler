@@ -81,7 +81,7 @@ function contractFail(error: unknown) {
     return json({ ok: false, cause, message: error.message, hint: FAILURE_HINTS[cause] ?? '', job_id: error.job.id });
   }
   if (error instanceof InputError) return json({ ok: false, cause: error.cause, message: error.message, hint: error.hint ?? '' });
-  if (error instanceof CrawlFailure) return json({ ok: false, cause: error.kind, message: error.message, hint: FAILURE_HINTS[error.kind] ?? '' });
+  if (error instanceof CrawlFailure) return json({ ok: false, cause: error.kind, message: error.message, hint: error.hint ?? FAILURE_HINTS[error.kind] ?? '' });
   // 그 밖의 오류도 SDK 오류 글로 나가지 않게 같은 꼴로 낸다.
   const cause = classifyFailure(error);
   return json({ ok: false, cause, message: error instanceof Error ? error.message : String(error), hint: FAILURE_HINTS[cause] ?? '' });

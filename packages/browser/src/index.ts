@@ -6,6 +6,7 @@ export * from './browser-port.js';
 export * from './constant.js';
 export * from './macro.type.js';
 export * from './auto-scroll.js';
+export * from './chrome-path.js';
 export * from './condition.js';
 export * from './display.js';
 export * from './macro.js';

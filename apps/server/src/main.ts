@@ -7,6 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { App } from './app.js';
 import { startHttpServer } from './http-server.js';
 import { createCrawlerMcpServer } from './mcp-server.js';
+import { redirectConsoleToStderr } from './stdio-guard.js';
 
 /** HTTP 포트 기본값이다. `CRAWLER_PORT` → `HIVE_APP_PORT` → 이 값. */
 export const DEFAULT_PORT = 4810;
@@ -23,6 +24,8 @@ async function main(argv: string[]): Promise<void> {
     process.exitCode = 2;
     return;
   }
+  // 🔴 stdio MCP는 stdout이 프로토콜 전용이다 — 무엇이 console.info를 써도 stderr로 간다.
+  if (command === 'mcp') redirectConsoleToStderr();
   const env = process.env;
   const port = Number(env.CRAWLER_PORT ?? env.HIVE_APP_PORT ?? DEFAULT_PORT);
   const app = new App({ env });

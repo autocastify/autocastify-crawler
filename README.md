@@ -17,7 +17,7 @@ autocastify와 하이브가 함께 쓰는 웹 수집기 공통 저장소다. 선
 
 ## 설치·실행
 
-Node 22.13 이상, pnpm, Chrome(puppeteer가 받은 것 또는 `PUPPETEER_EXECUTABLE_PATH`)이 필요하다.
+Node 22.13 이상, pnpm, Chrome이 필요하다. Chrome은 **설정의 `browserOptions.executablePath` > 환경 변수 `CRAWLER_CHROME_PATH`(또는 puppeteer 표준 `PUPPETEER_EXECUTABLE_PATH`) > puppeteer가 받은 Chrome > OS 표준 설치 경로(맥 `/Applications/Google Chrome.app`, 리눅스 `/usr/bin/google-chrome` 등, 윈도우 `Program Files\Google\Chrome`)** 순으로 찾는다. 직접 준 경로가 틀리면 다른 곳으로 넘어가지 않고 실패하고, 어디서도 못 찾으면 `{ok:false, cause:"error", hint:"Chrome 경로를 …로 준다"}`로 낸다. stdio MCP(`mcp`)에서는 `console.log`·`info`·`debug`가 stderr로 가서 stdout은 JSON-RPC만 나간다.
 
 ```bash
 pnpm install

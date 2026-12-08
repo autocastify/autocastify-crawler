@@ -5,6 +5,7 @@
 import type { Browser, CDPSession, KeyInput, LaunchOptions, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
 import { OutboundRequestInterceptor, type InterceptorOptions } from './outbound-interceptor.js';
 import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from './constant.js';
+import { resolveChromePath } from './chrome-path.js';
 import { browserLaunchEnv, isDisplayLaunchFailure, shouldForceHeadless } from './display.js';
 import type {
   BrowserBox,
@@ -27,6 +28,7 @@ import type {
 interface PuppeteerLauncher {
   launch(options: LaunchOptions): Promise<Browser>;
   use(plugin: unknown): PuppeteerLauncher;
+  executablePath?(): string;
 }
 
 class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
@@ -440,6 +442,15 @@ async function getPuppeteer(useStealth: boolean): Promise<PuppeteerLauncher> {
   return puppeteerModule.default as unknown as PuppeteerLauncher;
 }
 
+/** puppeteer가 받아 둔 Chrome 경로 — 안 받았거나 못 읽으면 undefined. */
+const bundledChromePath = (puppeteer: PuppeteerLauncher): string | undefined => {
+  try {
+    return puppeteer.executablePath?.();
+  } catch {
+    return undefined;
+  }
+};
+
 /** Puppeteer 브라우저를 생성한다. */
 const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<CrawlerBrowser> => {
   const useStealth = launchOptions?.useStealth ?? false;
@@ -457,9 +468,12 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
       '[browser] 쓸 수 있는 표시 장치(X 소켓·Wayland)가 없어 headless:false 요청을 headless로 대체합니다.',
     );
   }
+  // 🔴 Chrome을 먼저 찾는다 — 없으면 puppeteer의 긴 오류 대신 까닭과 hint가 있는 ChromeNotFoundError로 끝낸다.
+  const executablePath = resolveChromePath({ executablePath: customLaunchOptions.executablePath, bundledPath: bundledChromePath(puppeteer) });
   const options: LaunchOptions = {
     headless: true,
     ...customLaunchOptions,
+    executablePath,
     ...(forceHeadless ? { headless: true } : {}),
     args: [
       `--window-size=${DEFAULT_VIEWPORT_WIDTH},${DEFAULT_VIEWPORT_HEIGHT}`,
