@@ -2,7 +2,7 @@
  * @author Seok Kyun. Choi.
  * @since 2026-07-14
  */
-import type { Browser, CDPSession, KeyInput, LaunchOptions, Page, PuppeteerLifeCycleEvent, Target } from 'puppeteer';
+import type { Browser, CDPSession, KeyInput, LaunchOptions, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
 import { OutboundRequestInterceptor, type InterceptorOptions } from './outbound-interceptor.js';
 import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from './constant.js';
 import { browserLaunchEnv, isDisplayLaunchFailure, shouldForceHeadless } from './display.js';
@@ -279,9 +279,14 @@ class PuppeteerPageAdapter implements RecordablePage, HealthObservablePage {
 const WORKER_TARGET_TYPES = new Set(['service_worker', 'shared_worker', 'worker']);
 
 class PuppeteerBrowserAdapter implements CrawlerBrowser {
-  /** 폴백 — `newPage()`가 페이지를 만드는 중인 횟수. 🔴 신뢰 판정의 주축이 아니다(주축은 `openerId`·만든 target 집합). */
-  private creating = 0;
-  private readonly managed = new WeakSet<Target>();
+  /**
+   * 우리가 만든 page target id 집합 — 🔴 **이 집합에 없는 page는 opener 유무와 상관없이 닫는다**(`noopener`·`target=_blank`로 연 창은 opener가 없다).
+   * 시작할 때 이미 떠 있던 빈 탭(about:blank)만 처음에 넣는다(우리가 쓰지도 않고 요청도 없다). 그 밖에 이미 떠 있던 탭(프로필이 복원한 탭)은 닫는다.
+   */
+  private readonly allowed = new Set<string>();
+  /** 진행 중인 `Target.createTarget` — 만든 target의 붙기 이벤트가 응답보다 먼저 올 수 있어, 판정 전에 이것들이 끝나 id가 집합에 들어가길 기다린다. */
+  private readonly pendingCreates = new Set<Promise<unknown>>();
+  private root: CDPSession | undefined;
   /** 브라우저 전체에 걸 요청 가드 — 워커(페이지 가드 밖)가 쓴다. 마지막으로 등록된 페이지 가드를 따른다. 없으면 워커 요청은 모두 막는다(닫힌 채 시작). */
   private browserGuard: RequestGuard | undefined;
 
@@ -299,16 +304,32 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
   async init(): Promise<void> {
     if (!this.blockPopups) return;
     const root = await this.browser.target().createCDPSession();
+    this.root = root;
+    const existing = (await root.send('Target.getTargets')) as { targetInfos: { targetId: string; type: string; url: string }[] };
+    for (const info of existing.targetInfos) if (info.type === 'page' && info.url === 'about:blank') this.allowed.add(info.targetId);
     root.on('Target.attachedToTarget', (event) => void this.onAttached(root, event));
     await root.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
-    // 폴백: 위 경로 밖에서 생긴(열려 있는) 우리 것 아닌 page는 사후에라도 닫는다.
-    this.browser.on('targetcreated', (target) => {
-      if (target.type() !== 'page' || this.creating > 0 || this.managed.has(target) || !target.opener()) return;
-      void target
-        .page()
-        .then((page) => page?.close())
-        .catch(() => undefined);
+  }
+
+  /** `Target.createTarget`으로 page를 만들고 그 id를 집합에 넣는다 — 붙기 판정이 이 id로 우리 것을 가린다. */
+  private async createAllowedPage(): Promise<Page> {
+    const root = this.root;
+    if (!root) throw new Error('browser not initialized');
+    const creating = (root.send('Target.createTarget', { url: 'about:blank' }) as Promise<{ targetId: string }>).then((r) => {
+      this.allowed.add(r.targetId);
+      return r.targetId;
     });
+    this.pendingCreates.add(creating);
+    let targetId: string;
+    try {
+      targetId = await creating;
+    } finally {
+      this.pendingCreates.delete(creating);
+    }
+    const target = await this.browser.waitForTarget((t) => (t as unknown as { _targetId: string })._targetId === targetId);
+    const page = await target.page();
+    if (!page) throw new Error('created target is not a page');
+    return page;
   }
 
   /** 페이지가 새로 등록한 요청 가드를 브라우저 전체 가드로 삼는다. */
@@ -327,8 +348,9 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
     };
     try {
       if (targetInfo.type === 'page') {
-        // 우리가 `newPage()`로 만든 page에는 opener가 없다 — opener가 있으면 페이지가 연 창이다.
-        if (targetInfo.openerId) {
+        // 진행 중인 만들기가 끝나 id가 집합에 들어간 뒤에 판정한다. 집합에 없으면 opener가 없어도(noopener) 닫는다.
+        await Promise.allSettled([...this.pendingCreates]);
+        if (!this.allowed.has(targetInfo.targetId)) {
           await root.send('Target.closeTarget', { targetId: targetInfo.targetId }).catch(() => undefined);
           return;
         }
@@ -372,10 +394,8 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
   }
 
   async newPage(): Promise<CrawlerPage> {
-    this.creating += 1;
-    try {
-      const raw = await this.browser.newPage();
-      this.managed.add(raw.target());
+    {
+      const raw = this.blockPopups ? await this.createAllowedPage() : await this.browser.newPage();
       const page = new PuppeteerPageAdapter(raw, this.interceptorOptions, this.blockPopups ? (guard) => this.adoptGuard(guard) : undefined);
       await page.installOutboundGate();
       if (this.blockPopups) {
@@ -398,8 +418,6 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
         await raw.setBypassServiceWorker(true);
       }
       return page;
-    } finally {
-      this.creating -= 1;
     }
   }
 }

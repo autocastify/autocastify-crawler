@@ -44,6 +44,9 @@ describe('blockPopups — 브라우저 단에서 멈춘 뒤 판정', () => {
       if (url.startsWith('/noopener')) {
         return { type: 'text/html', body: `<script>Window.prototype.open.call(window,'${victimUrl}/noopener','_blank','noopener');</script>` };
       }
+      if (url.startsWith('/relnoopener')) {
+        return { type: 'text/html', body: `<a id="a" href="${victimUrl}/relnoopener" target="_blank" rel="noopener">x</a><script>document.getElementById('a').click();</script>` };
+      }
       if (url.startsWith('/loop')) {
         return { type: 'text/html', body: `<script>setInterval(()=>Window.prototype.open.call(window,'${victimUrl}/loop'),3);</script>` };
       }
@@ -71,7 +74,7 @@ describe('blockPopups — 브라우저 단에서 멈춘 뒤 판정', () => {
     return page;
   };
 
-  it.each(['/open', '/link', '/noopener'])('페이지가 연 창(%s)은 사설 포트에 요청이 한 건도 닿지 않는다', async (path) => {
+  it.each(['/open', '/link', '/noopener', '/relnoopener'])('페이지가 연 창(%s)은 사설 포트에 요청이 한 건도 닿지 않는다', async (path) => {
     victim.hits.length = 0;
     await open(path);
     await sleep(1500);
@@ -86,6 +89,23 @@ describe('blockPopups — 브라우저 단에서 멈춘 뒤 판정', () => {
       await p.close();
     }
     await sleep(1500);
+    expect(victim.hits).toEqual([]);
+  });
+
+  it('우리 newPage로 만든 페이지는 정상 이동된다', async () => {
+    site.hits.length = 0;
+    const page = await open('/plain');
+    expect(page.url()).toBe(`http://127.0.0.1:${site.port}/plain`);
+    expect(site.hits).toContain('/plain');
+  });
+
+  it('🔴 opener가 전혀 없는 page(만든 집합 밖)도 닫혀 사설 포트에 닿지 않는다', async () => {
+    victim.hits.length = 0;
+    const page = await open('/plain');
+    const raw = page.rawPage() as { browser(): { newPage(): Promise<{ goto(u: string): Promise<unknown> }> } };
+    // 우리 `newPage()`를 거치지 않고 만든 page — opener가 없다.
+    await Promise.race([raw.browser().newPage().then((p) => p.goto(`http://127.0.0.1:${victim.port}/orphan`)), sleep(3000)]).catch(() => undefined);
+    await sleep(1000);
     expect(victim.hits).toEqual([]);
   });
 
