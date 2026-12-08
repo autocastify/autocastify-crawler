@@ -200,6 +200,16 @@ describe('C6-2 까닭 있는 실패와 꼴 검사', () => {
     expect(off.state).toBe('done');
   });
 
+  it('한 칸이 모든 행에서 비면 structure_changed이고, shapeCheck:false면 통과한다(0행은 그대로 실패)', async () => {
+    const emptyPrice = async () => result(3, '');
+    const bad = await runWith(emptyPrice);
+    expect(bad.state).toBe('failed');
+    expect(bad.failureKind).toBe('structure_changed');
+    expect(bad.error).toContain('price');
+    expect((await runWith(emptyPrice, config('http://x/', { shapeCheck: false }))).state).toBe('done');
+    expect((await runWith(async () => result(0), config('http://x/', { shapeCheck: false }))).state).toBe('failed');
+  });
+
   it('시험 수집이 견본 행의 값 꼴을 제안한다(설정에 valueShapes로 남긴다)', async () => {
     const site = await startTestSite();
     const previous = process.env.AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK;

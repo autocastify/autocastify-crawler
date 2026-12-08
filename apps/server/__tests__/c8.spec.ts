@@ -88,6 +88,14 @@ describe('C8a 시험 수집(try_collect) 계약 (시험 사이트·실제 Chrome
     await client.close();
   }, 120_000);
 
+  it('한 칸이 모든 행에서 비면 try_collect도 structure_changed이고, shapeCheck:false면 ok다', async () => {
+    const { client, call } = await connect();
+    const bad = config(`${site.url}/`, 'li.item', 'p.nope');
+    expect(await call('try_collect', { config: bad })).toMatchObject({ ok: false, cause: 'structure_changed' });
+    expect(await call('try_collect', { config: { ...bad, shapeCheck: false } })).toMatchObject({ ok: true, rows_total: 3 });
+    await client.close();
+  }, 120_000);
+
   it('quality requiredFields·onViolation:fail을 어기면 structure_changed다', async () => {
     await expect(app.tryCrawl({ config: config(`${site.url}/`, 'li.item', 'a.name', { quality: { requiredFields: ['nope'], onViolation: 'fail' } }) })).rejects.toBeInstanceOf(CrawlFailure);
   }, 60_000);

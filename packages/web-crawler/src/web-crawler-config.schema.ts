@@ -306,8 +306,11 @@ export function createWebCrawlerConfigRequestSchema({ android = true, ai = true 
     maxConcurrency: z.number().min(1),
     resultRetentionDays: z.number().int().min(0).optional(),
     saveResult: z.boolean().optional(),
-    /** 값 꼴 검사(기본 켬). */
-    shapeCheck: z.boolean().optional(),
+    /** 값 꼴 검사·「칸 전부 빔」 검사(기본 켬). */
+    shapeCheck: z
+      .boolean()
+      .optional()
+      .describe('값 꼴 검사와 「한 칸이 모든 행에서 빔」 검사(기본 true). 늘 비는 선택 칸(할인가·부제 등)이 있으면 false로 끄거나 quality.requiredFields로 꼭 있어야 할 칸만 지정한다. 0행 검사는 끌 수 없다.'),
     /** 사람 브라우저 길 표시. */
     humanBrowser: z.boolean().optional(),
     ...(ai

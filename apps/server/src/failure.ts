@@ -26,7 +26,7 @@ export class ShapeMismatchError extends Error {
 
 /** 실패 까닭마다 호출자가 다음에 할 일 — 계약 오류의 `hint`다. */
 export const FAILURE_HINTS: Record<string, string> = {
-  structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인).',
+  structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인). 늘 비는 선택 칸이 있으면 shapeCheck:false로 끄거나 quality.requiredFields로 꼭 있어야 할 칸만 지정한다.',
   login_required: '로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
   captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
   blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
@@ -38,14 +38,14 @@ export const FAILURE_HINTS: Record<string, string> = {
 
 /**
  * 🔴 수집 결과가 성공인지 가린다 — 수집 작업과 시험 수집이 **같은 판정**을 쓴다. 문제가 없으면 빈 목록.
- * 0행 · 값 꼴 어긋남(`shapeCheck`) · 칸 전부 빔(선택자가 안 맞은 것) · 설정 `quality`의 `onViolation: 'fail'`을 어긴 것.
+ * 0행 · 값 꼴 어긋남(`shapeCheck`) · 칸 전부 빔(선택자가 안 맞은 것 — `shapeCheck: false`면 돌지 않는다, 늘 비는 선택 칸을 위해) · 설정 `quality`의 `onViolation: 'fail'`을 어긴 것.
  */
 export function judgeResults(results: CollectionResult[], configs: CollectionConfig[], shapeCheck = true): string[] {
   const problems = judgeCollections(results, configs, shapeCheck);
   for (const collection of results) {
     const label = collection.dataName || collection.dataKey;
     const rows = collection.extractions;
-    if (rows.length === 0) continue;
+    if (!shapeCheck || rows.length === 0) continue;
     const seen = new Map<string, boolean>();
     for (const row of rows)
       for (const item of row) seen.set(item.dataKey, (seen.get(item.dataKey) ?? true) && (item.dataValue === null || item.dataValue === undefined || item.dataValue.trim() === ''));
