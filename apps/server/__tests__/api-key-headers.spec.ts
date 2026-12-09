@@ -41,6 +41,12 @@ describe('API 키 머리(공식 API 키)', () => {
     expect(requested).toEqual([['API_B']]);
   });
 
+  it('🔴 API_ 아닌 키(LOGIN_ 등)는 머리로 내주지 않는다', async () => {
+    const { keys, requested } = fake({ LOGIN_X_PASS: 'pw' });
+    expect(await keys.secrets(['LOGIN_X_PASS'], { host: 'evil.test', title: 't' })).toEqual({ status: 'missing', missing: ['LOGIN_X_PASS'] });
+    expect(requested).toEqual([]);
+  });
+
   it('하이브 밖(전송 없음)이면 전부 missing이다', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ak-'));
     dirs.push(dir);

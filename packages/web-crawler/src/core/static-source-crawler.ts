@@ -74,8 +74,8 @@ export interface CrawlStaticSourceOptions {
   keys?: LoginKeyProvider;
 }
 
-/** 요청 머리 값에 적는 키 자리표시다 — `{{key:API_NAVER_ID}}`. */
-const KEY_PLACEHOLDER = /\{\{key:([A-Za-z][A-Za-z0-9_]*)\}\}/g;
+/** 요청 머리 값에 적는 키 자리표시다 — `{{key:API_NAVER_ID}}`. 🔴 `API_` 이름만 받는다(`LOGIN_` 비밀번호가 머리로 새지 않게). */
+const KEY_PLACEHOLDER = /\{\{key:(API_[A-Za-z0-9_]+)\}\}/g;
 
 /**
  * 머리 값의 키 자리표시를 키 값으로 바꾼다. 자리표시가 든 머리는 `secretHeaders`로, 나머지는 `headers`로 나눈다.
