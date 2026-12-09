@@ -30,7 +30,7 @@ export const FAILURE_HINTS: Record<string, string> = {
   login_required: '설정에 login(키 이름)·loginUrlPattern을 적고 키 관리에 LOGIN_ 키를 넣거나(키가 없으면 하이브가 사람에게 청했다), 로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
   key_missing: '키 관리에 요청 머리의 키(메시지의 이름)를 넣으면 된다 — 하이브가 사람에게 청했다. 넣은 뒤 다시 수집한다.',
   captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
-  blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
+  blocked: '사이트가 이 네트워크·브라우저의 접속을 막았다(화면 글은 시험 결과의 pageText). 잠시 뒤 다시 하거나, 사람이 같은 사이트를 연 브라우저 길(extract_script)로 간다. 제한을 우회하려고 반복 요청하지 않는다.',
   timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',
   cancelled: '취소한 작업이다 — 필요하면 다시 시작한다.',
   not_found: '이름·id를 find_config·config_get으로 다시 찾는다.',
@@ -64,6 +64,9 @@ const STRUCTURE = /SELECTOR_NOT_FOUND|CollectionSelector(NotFound|Invalid)Error|
 const TIMEOUT = /time(d)?[ -]?out|시간 ?초과|ETIMEDOUT|exceeded/i;
 const LOGIN_URL = /(^|[/.?=&_-])(log-?in|sign-?in|signin|auth|sso|account\/login)([/.?=&_-]|$)/i;
 const CHALLENGE_URL = /captcha|challenge|cdn-cgi/i;
+/** 도달한 화면의 안내문 — 주소는 그대로인데 접속 제한·캡차 안내만 뜨는 사이트(예: 네이버 쇼핑 「접속이 일시적으로 제한」)를 가른다. */
+const BLOCKED_PAGE = /접속이\s*(일시적으로\s*)?(제한|차단)|접근이\s*(일시적으로\s*)?(제한|차단)|비정상적인\s*(접근|트래픽|요청)|access (to this (page|site) )?(has been )?(denied|restricted|blocked)|unusual traffic|too many requests/i;
+const CAPTCHA_PAGE = /captcha|캡차|자동\s*입력\s*방지|로봇이\s*아닙니다|are you (a )?human|verify you are human/i;
 
 /**
  * 수집이 도달한 지점(`onNavigation`)으로 까닭을 가른다 — 로그인·캡차 화면으로 튕겼는데 추출이 0행이거나 선택자를 못 찾는 경우를 「구조 바뀜」으로 잘못 읽지 않으려는 것이다.
@@ -71,6 +74,11 @@ const CHALLENGE_URL = /captcha|challenge|cdn-cgi/i;
  */
 export function classifyNavigation(observations: readonly NavigationObservation[]): FailureKind | undefined {
   for (const o of observations) {
+    // 화면 글이 가장 직접적인 단서다 — 로그인 화면으로 튕긴 주소보다 먼저 본다(제한 화면이 로그인 화면으로 보일 수 있다).
+    if (o.pageText !== undefined) {
+      if (CAPTCHA_PAGE.test(o.pageText)) return 'captcha';
+      if (BLOCKED_PAGE.test(o.pageText)) return 'blocked';
+    }
     if (CHALLENGE_URL.test(o.finalUrl) && !CHALLENGE_URL.test(o.requestedUrl)) return 'captcha';
     if (o.statusCode === 401) return 'login_required';
     if (o.statusCode === 403 || o.statusCode === 429) return 'blocked';

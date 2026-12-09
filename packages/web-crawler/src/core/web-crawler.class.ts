@@ -114,11 +114,18 @@ export class WebCrawler extends AbstractWebCrawlerProcessor {
 
       // 🔴 **매크로가 끝난 뒤에 읽는다.** 로그인·팝업 매크로가 페이지를 옮기므로, 이동 직후에
       // 읽으면 추출이 실제로 본 주소가 아니다 — 대기열로 튕긴 것을 놓치는 자리가 정확히 여기다.
+      let pageText = '';
+      try {
+        pageText = await page.evaluate(() => (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 500));
+      } catch {
+        // 화면 글은 까닭 판정의 보조 단서다 — 못 읽어도 수집은 계속한다.
+      }
       this.onNavigation?.({
         dataKey: collectionConfig.dataKey,
         requestedUrl: url,
         finalUrl: page.url(),
         statusCode: page.lastResponseStatus(),
+        ...(pageText === '' ? {} : { pageText }),
       });
 
       const collected = await this.collect(page, collectionConfig);
