@@ -116,6 +116,9 @@ export class HiveLoginKeys implements LoginKeyProvider {
 
   /** 요청 머리의 `{{key:이름}}` 값이다 — 없으면 사람에게 청한다(같은 묶음은 한 시간에 한 번). */
   async secrets(names: string[], context: { host: string; title: string }): Promise<SecretValues> {
+    // 🔴 `API_` 키만 머리로 나간다 — 로그인 키 등은 어느 호스트로도 내주지 않는다.
+    const denied = names.filter((n) => !/^API_[A-Za-z0-9_]+$/.test(n));
+    if (denied.length > 0) return { status: 'missing', missing: denied };
     if (this.transport === undefined) return { status: 'missing', missing: names };
     const { values, missing } = await this.transport.read(names);
     if (missing.length > 0) {
