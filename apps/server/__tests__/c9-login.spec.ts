@@ -81,7 +81,7 @@ describe('C9 웹수집기 자동 로그인 (시험 사이트·실제 Chrome)', (
   describe('로그인 화면 판정 넷', () => {
     const cases: [string, string, Partial<WebCrawlerConfig>][] = [
       ['주소 패턴', '/members', { loginUrlPattern: 'signin' }],
-      ['허용 호스트 이탈', '/away', {}],
+      ['허용 호스트 이탈(hostLogins에 적은 호스트)', '/away', { hostLogins: { localhost: LOGIN } }],
       ['loginTarget이 보임', '/target', { loginTarget: '#loginbox' }],
       ['찾던 대상이 없고 비밀번호 칸이 보임', '/gate', {}],
     ];
@@ -91,6 +91,13 @@ describe('C9 웹수집기 자동 로그인 (시험 사이트·실제 Chrome)', (
       expect(error).toBeInstanceOf(LoginKeyMissingError);
       expect(keys.calls).toHaveLength(1);
       expect(classifyFailure(error)).toBe('login_required');
+    }, 60_000);
+
+    it('🔴 리다이렉트로 닿은 낯선 호스트에는 키를 채우지 않는다(hostLogins에 없으면 공급자도 부르지 않는다)', async () => {
+      const keys = fakeKeys(good);
+      const error = await executeWebCrawler({ config: config(`${site.url}/away`), loginKeys: keys.provider, browserOptions: { userDataDir: join(tmp(), 'p') } }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(LoginFailedError);
+      expect(keys.calls).toHaveLength(0);
     }, 60_000);
 
     it('login 칸이 없으면 로그인을 풀려 하지 않는다(기존 동작 그대로)', async () => {

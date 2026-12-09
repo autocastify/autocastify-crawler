@@ -108,10 +108,11 @@ export function hasLoginConfig(spec: Pick<WebCrawlerSpec, 'login' | 'hostLogins'
   return spec.login !== undefined || Object.keys(spec.hostLogins ?? {}).length > 0;
 }
 
-/** 지금 호스트에서 쓸 로그인 단계다. `hostLogins`가 우선이고 없으면 `login`. */
-export function loginSpecFor(spec: Pick<WebCrawlerSpec, 'login' | 'hostLogins'>, host: string): LoginSpec | undefined {
+/** 지금 호스트에서 쓸 로그인 단계다. `hostLogins`가 우선이고, 설정 주소와 같은 호스트일 때만 `login`. */
+export function loginSpecFor(spec: Pick<WebCrawlerSpec, 'login' | 'hostLogins'>, host: string, requestedUrl: string): LoginSpec | undefined {
   for (const [name, login] of Object.entries(spec.hostLogins ?? {})) if (sameSite(host, name.toLowerCase())) return login;
-  return spec.login;
+  // 🔴 키는 설정 주소의 호스트 또는 `hostLogins`에 적은 호스트에만 채운다 — 리다이렉트로 닿은 낯선 호스트에는 `login`으로 폴백하지 않는다.
+  return sameSite(host, hostOf(requestedUrl)) ? spec.login : undefined;
 }
 
 /**
@@ -179,8 +180,8 @@ export async function ensureLoggedIn(options: { page: CrawlerPage; spec: WebCraw
     if (reason === undefined) return;
     if (step === MAX_LOGIN_STEPS) throw new LoginFailedError(`로그인 화면을 ${MAX_LOGIN_STEPS}번 거치고도 벗어나지 못했다`);
     const host = hostOf(page.url());
-    const login = loginSpecFor(spec, host);
-    if (login === undefined) throw new LoginFailedError(`${host || '이 주소'}에 쓸 로그인 단계(login·hostLogins)가 없다`);
+    const login = loginSpecFor(spec, host, requestedUrl);
+    if (login === undefined) throw new LoginFailedError(`${host || '이 주소'}는 설정 주소의 호스트도 hostLogins에 적은 호스트도 아니라 키를 채우지 않았다`);
     const credentials = await keys.credentials({ usernameKey: login.usernameKey, passwordKey: login.passwordKey }, { host, title: spec.title });
     if (credentials.status === 'missing') throw new LoginKeyMissingError(credentials.missing);
     if (credentials.status === 'rejected') throw new LoginFailedError('앞서 실패한 키라 다시 넣지 않았다 — 키 값을 고친 뒤 다시 한다');
