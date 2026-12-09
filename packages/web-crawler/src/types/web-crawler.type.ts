@@ -216,6 +216,11 @@ export interface NavigationObservation {
   finalUrl: string;
   /** 마지막 응답의 HTTP 상태. 알 수 없으면 `null`. */
   statusCode: number | null;
+  /**
+   * 도달한 화면의 보이는 글 앞부분(최대 500자). 로그인·캡차·접속 제한 화면을 주소만으로 못 가를 때(같은 주소에 안내문만 뜨는 경우) 까닭 판정에 쓴다.
+   * 읽지 못했거나 정적 소스면 없다.
+   */
+  pageText?: string;
   /** `ANDROID` 소스에서 맨 앞에 떠 있던 앱 — 요청한 앱이 아닌 곳(로그인·권한 창)에 도달한 것을 잡는다. */
   app?: { package: string; activity: string };
 }

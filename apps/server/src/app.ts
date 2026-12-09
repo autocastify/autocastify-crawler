@@ -227,7 +227,7 @@ export class App {
     }
     const problems = judgeResults(raw, config.collectionConfigs, config.shapeCheck ?? true);
     if (problems.length > 0) {
-      const observations: NavigationObservation[] = preview.collections.flatMap((c) => (c.requestedUrl === undefined || c.finalUrl === undefined ? [] : [{ dataKey: c.dataKey, requestedUrl: c.requestedUrl, finalUrl: c.finalUrl, statusCode: c.statusCode ?? null }]));
+      const observations: NavigationObservation[] = preview.collections.flatMap((c) => (c.requestedUrl === undefined || c.finalUrl === undefined ? [] : [{ dataKey: c.dataKey, requestedUrl: c.requestedUrl, finalUrl: c.finalUrl, statusCode: c.statusCode ?? null, ...(c.pageText === undefined ? {} : { pageText: c.pageText }) }]));
       const error = new ShapeMismatchError(problems);
       throw new CrawlFailure(error.message, classifyFailure(error, observations));
     }

@@ -89,6 +89,8 @@ export interface PreviewCollection {
    */
   readonly finalUrl?: string;
   readonly statusCode?: number | null;
+  /** 도달한 화면의 보이는 글 앞부분(최대 500자) — 접속 제한·캡차·로그인 안내를 사람이 바로 읽게 한다. */
+  readonly pageText?: string;
   /** 요청한 곳과 다른 데 도달했는가. 호출자가 이 값 하나로 경고할 수 있다. */
   readonly redirected?: boolean;
   /** 엔진 방식으로 돌았을 때의 판정. 설정 방식이면 없다. */
@@ -226,6 +228,7 @@ export function toPreviewResult(input: {
             requestedUrl: navigation.requestedUrl,
             finalUrl: navigation.finalUrl,
             statusCode: navigation.statusCode,
+            ...(navigation.pageText === undefined ? {} : { pageText: navigation.pageText }),
             redirected: isDifferentDestination(navigation.requestedUrl, navigation.finalUrl),
           }),
       ...(observation === undefined ? {} : toExtractionView(observation, transformer)),
