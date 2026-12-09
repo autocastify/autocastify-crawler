@@ -171,6 +171,11 @@ export class Store {
     return (this.db.prepare('SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?').all(limit) as unknown as JobRow[]).map(toRecord);
   }
 
+  /** 설정 하나로 낸 작업을 최근 것부터 돌려준다. */
+  listJobsFor(configName: string, limit = 10): JobRecord[] {
+    return (this.db.prepare('SELECT * FROM jobs WHERE config_name=? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(configName, limit) as unknown as JobRow[]).map(toRecord);
+  }
+
   close(): void {
     this.db.close();
   }

@@ -10,7 +10,7 @@ import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from 
 import { clipCell, DEFAULT_MAX_PARALLEL, HEAD_ROWS, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
 import { CrawlFailure, InputError } from './errors.js';
-import { classifyFailure, judgeResults, ShapeMismatchError } from './failure.js';
+import { classifyFailure, FAILURE_HINTS, judgeResults, ShapeMismatchError } from './failure.js';
 import { ProfileSessions, type ProfileAct } from './profile-sessions.js';
 import type { BrowserLauncher } from '@autocast/browser';
 import { createNotifier, type Notifier } from './notify.js';
@@ -69,6 +69,19 @@ export interface TryResult {
   rows_total: number;
   collections: { dataKey: string; dataName: string; rowCount: number; headers: unknown[]; head: Record<string, unknown>[] }[];
   suggestedValueShapes: Record<string, ReturnType<typeof inferValueShapesFromTable>>;
+}
+
+/** 화면의 설정 목록 한 줄이다. */
+export interface UiConfigRow {
+  name: string;
+  title: string;
+  url: string;
+  updatedAt: string;
+  lastRunAt: string | null;
+  lastOkAt: string | null;
+  rowCount: number | null;
+  lastFailure: { kind: string; message: string; hint: string } | null;
+  running: boolean;
 }
 
 /** 작업 상태 응답이다 — 요약은 JSON으로 풀어 싣는다. */
@@ -357,6 +370,33 @@ export class App {
 
   listJobs(): JobView[] {
     return this.store.listJobs().map((job) => toView(job, this.runner.getVolatile(job.id)));
+  }
+
+  /** 화면의 설정 목록 — 이름·대상 주소·마지막 수집 시각·행 수·마지막 실패 까닭. */
+  uiOverview(): UiConfigRow[] {
+    return this.store.listConfigs().map((c) => {
+      const jobs = this.store.listJobsFor(c.name, 10).map((j) => toView(j, this.runner.getVolatile(j.id)));
+      const finished = jobs.find((j) => j.state === 'done' || j.state === 'failed');
+      const ok = jobs.find((j) => j.state === 'done');
+      return {
+        ...c,
+        lastRunAt: finished?.finishedAt ?? null,
+        lastOkAt: this.store.lastOkAt(c.name),
+        rowCount: ok?.summary?.totalRowCount ?? null,
+        lastFailure: finished?.state === 'failed' ? { kind: finished.failureKind ?? 'error', message: finished.error ?? '', hint: FAILURE_HINTS[finished.failureKind ?? ''] ?? '' } : null,
+        running: jobs.some((j) => j.state === 'queued' || j.state === 'running'),
+      };
+    });
+  }
+
+  /** 화면의 설정 하나 — 설정 본문과 최근 성공 결과의 앞 몇 행. */
+  uiDetail(name: string): { name: string; config: unknown; lastResult: { jobId: string; finishedAt: string | null; summary: JobSummary } | null } {
+    const config = this.getConfigBody(name);
+    const ok = this.store
+      .listJobsFor(name, 20)
+      .map((j) => toView(j, this.runner.getVolatile(j.id)))
+      .find((j) => j.state === 'done' && j.summary !== null);
+    return { name, config, lastResult: ok?.summary ? { jobId: ok.id, finishedAt: ok.finishedAt, summary: ok.summary } : null };
   }
 
   async close(): Promise<void> {

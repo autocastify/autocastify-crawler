@@ -42,6 +42,7 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 | `CRAWLER_PROFILE_IDLE_MINUTES` | 로그인 프로필 세션이 안 쓰이면 스스로 닫는 시간(분) | `10` |
 | `CRAWLER_SECRET_<이름>` | `profile_act`의 `{key}`·매크로가 푸는 비밀 값(접두어 필수) | 없음 |
 | `CRAWLER_PORT` | HTTP 포트 | `HIVE_APP_PORT`, 없으면 `4810` |
+| `HIVE_APP_ORIGIN` | 앱 화면을 여는 하이브 로컬 주소. `HIVE_APP_PORT`가 있을 때만 `GET /` 화면(설정 목록·시험 수집)이 뜨고, 이 Origin 밖의 브라우저 요청은 거절한다. 화면은 읽기·시험 수집만 한다(편집은 웹 렌즈) | 없음 |
 | `HIVE_APP_API`·`HIVE_APP_TOKEN` | 있으면 수집 끝·실패를 `POST {HIVE_APP_API}/v1/notify`로 알린다(Bearer). 하이브 밖에서는 알림을 생략한다 | 없음 |
 | `CRAWLER_SECRET_*` | 설정(매크로)이 이름으로 꺼내 쓰는 비밀값. **이 접두어가 붙은 환경 변수만** 내준다 — 다른 환경 변수는 설정이 읽지 못한다 | 없음 |
 | `AUTOCAST_CRAWLER_ALLOW_PRIVATE_NETWORK` | `true`면 사설·루프백 주소 수집을 허용한다(시험 사이트용). 기본은 막는다 | 막음 |

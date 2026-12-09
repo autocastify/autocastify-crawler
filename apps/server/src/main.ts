@@ -34,7 +34,9 @@ async function main(argv: string[]): Promise<void> {
   app.sweep();
   setInterval(() => app.sweep(), 60 * 60 * 1000).unref();
 
-  const http = command === 'serve' || flags.includes('--with-http') ? await startHttpServer(app, port) : undefined;
+  // 🔴 앱 화면은 하이브가 포트를 줄 때(`HIVE_APP_PORT`)만 뜬다 — 하이브 밖 혼자 실행은 화면 없이 그대로다.
+  const ui = env.HIVE_APP_PORT?.trim() ? { origin: env.HIVE_APP_ORIGIN?.trim() } : undefined;
+  const http = command === 'serve' || flags.includes('--with-http') ? await startHttpServer(app, port, undefined, ui) : undefined;
   if (command === 'mcp') await createCrawlerMcpServer(app).connect(new StdioServerTransport());
 
   let closing = false;
