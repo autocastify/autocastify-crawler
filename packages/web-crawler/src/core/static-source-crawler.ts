@@ -14,6 +14,7 @@ import type {
 import { CheerioWebCrawlerExtractor } from './cheerio/cheerio-web-crawler-extractor.class.js';
 import { CollectionSelectorNotFoundError } from './collection-selector.js';
 import { fetchSourceText, SourceFetchError } from './fetch-source.js';
+import { ApiKeyMissingError, type LoginKeyProvider } from './login.js';
 import { extractJsonCollection, parseJsonPath } from './json-extractor.js';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -69,6 +70,40 @@ export interface CrawlStaticSourceOptions {
   config: WebCrawlerConfig;
   onNavigation?: NavigationObserver;
   fetchImpl?: typeof fetch;
+  /** 요청 머리의 `{{key:이름}}` 값을 내주는 쪽(웹수집기 앱은 하이브 키 관리). */
+  keys?: LoginKeyProvider;
+}
+
+/** 요청 머리 값에 적는 키 자리표시다 — `{{key:API_NAVER_ID}}`. */
+const KEY_PLACEHOLDER = /\{\{key:([A-Za-z][A-Za-z0-9_]*)\}\}/g;
+
+/**
+ * 머리 값의 키 자리표시를 키 값으로 바꾼다. 자리표시가 든 머리는 `secretHeaders`로, 나머지는 `headers`로 나눈다.
+ * 키가 없으면 공급자가 사람에게 청하고 `ApiKeyMissingError`(이름만)로 끝난다. 🔴 값은 어디에도 남기지 않는다.
+ */
+async function resolveHeaderKeys(
+  headers: Record<string, string> | undefined,
+  keys: LoginKeyProvider | undefined,
+  context: { host: string; title: string },
+): Promise<{ headers: Record<string, string>; secretHeaders: Record<string, string> }> {
+  const plain: Record<string, string> = {};
+  const templated: Record<string, string> = {};
+  const names = new Set<string>();
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    const found = [...value.matchAll(KEY_PLACEHOLDER)].map((m) => m[1] as string);
+    if (found.length === 0) plain[name] = value;
+    else {
+      templated[name] = value;
+      for (const key of found) names.add(key);
+    }
+  }
+  if (names.size === 0) return { headers: plain, secretHeaders: {} };
+  const wanted = [...names];
+  const result = keys?.secrets === undefined ? ({ status: 'missing', missing: wanted } as const) : await keys.secrets(wanted, context);
+  if (result.status === 'missing') throw new ApiKeyMissingError(result.missing);
+  const secretHeaders: Record<string, string> = {};
+  for (const [name, value] of Object.entries(templated)) secretHeaders[name] = value.replace(KEY_PLACEHOLDER, (_m, key: string) => result.values[key] ?? '');
+  return { headers: plain, secretHeaders };
 }
 
 const removePostProcessing = (extractions: ExtractionResult[][]): ExtractionResult[][] =>
@@ -84,7 +119,7 @@ const removePostProcessing = (extractions: ExtractionResult[][]): ExtractionResu
  * `HTML`·`RSS`·`JSON` 소스를 브라우저 없이 수집한다. 주소를 한 번 받아 모든 컬렉션이 같은 문서를 읽는다.
  * 결과 모양은 브라우저 수집과 같아(`CollectionResult[]`) 저장·품질 평가를 그대로 탄다.
  */
-export async function crawlStaticSource({ config, onNavigation, fetchImpl }: CrawlStaticSourceOptions): Promise<CollectionResult[]> {
+export async function crawlStaticSource({ config, onNavigation, fetchImpl, keys }: CrawlStaticSourceOptions): Promise<CollectionResult[]> {
   const type = config.source?.type ?? 'BROWSER';
   const problems = findUnsupportedStaticFeatures(config);
   if (problems.length > 0) throw new UnsupportedSourceFeatureError(type, problems);
@@ -93,9 +128,11 @@ export async function crawlStaticSource({ config, onNavigation, fetchImpl }: Cra
   if (collections.length === 0) return [];
 
   const timeoutMs = config.timeout !== undefined && config.timeout > 0 ? config.timeout : DEFAULT_TIMEOUT_MS;
+  const resolved = await resolveHeaderKeys(config.source?.headers, keys, { host: new URL(config.url).host, title: config.title });
   const fetched = await fetchSourceText({
     url: config.url,
-    ...(config.source?.headers === undefined ? {} : { headers: config.source.headers }),
+    headers: resolved.headers,
+    ...(Object.keys(resolved.secretHeaders).length === 0 ? {} : { secretHeaders: resolved.secretHeaders }),
     timeoutMs,
     ...(fetchImpl === undefined ? {} : { fetchImpl }),
   });

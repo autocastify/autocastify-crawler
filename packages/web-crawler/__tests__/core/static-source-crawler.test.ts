@@ -9,6 +9,7 @@ import { fetchSourceText, SourceFetchError } from '../../src/core/fetch-source.j
 import { crawlStaticSource, findUnsupportedStaticFeatures, UnsupportedSourceFeatureError } from '../../src/core/static-source-crawler.js';
 import type { BrowserLauncher } from '../../src/core/browser-port.js';
 import type { CollectionConfig, WebCrawlerConfig } from '../../src/types/web-crawler.type.js';
+import { ApiKeyMissingError, type LoginKeyProvider } from '../../src/core/login.js';
 import { executeWebCrawler } from '../../src/web-crawler-runtime.js';
 
 const spec = (dataKey: string, selector: string, contentType: 'TEXT' | 'LINK' = 'TEXT') => ({ selector, contentType, dataName: dataKey, dataType: 'STRING' as const, dataKey });
@@ -212,5 +213,79 @@ describe('fetchSourceText', () => {
     expect(Object.keys(sent).sort()).toEqual(['accept', 'accept-language', 'user-agent']);
     expect(sent['user-agent']).toBe('ua');
     expect(sent['accept-language']).toBe('ko');
+  });
+});
+
+describe('crawlStaticSource 하이브 키 머리', () => {
+  const SECRET = 'sekret-value-9981';
+  const BODY = JSON.stringify({ items: [{ title: '<b>유시몰</b> 치약 &amp; 칫솔', lprice: '1200' }] });
+  const config = (headers: Record<string, string>, url = 'https://example.com/v1/shop.json'): WebCrawlerConfig => ({
+    title: 't',
+    url,
+    timeout: 1000,
+    source: { type: 'JSON', headers },
+    collectionConfigs: [collection('$.items[*]', [spec('name', 'title'), spec('price', 'lprice')])],
+  });
+  const provider = (values: Record<string, string>): { keys: LoginKeyProvider; asked: string[][] } => {
+    const asked: string[][] = [];
+    return {
+      asked,
+      keys: {
+        credentials: async () => ({ status: 'rejected' }),
+        reportFailure: () => undefined,
+        secrets: async (names) => {
+          asked.push(names);
+          const missing = names.filter((n) => values[n] === undefined);
+          return missing.length > 0 ? { status: 'missing', missing } : { status: 'ok', values };
+        },
+      },
+    };
+  };
+
+  it('{{key:이름}}을 실행 때 키 값으로 바꿔 보내고 그 밖 머리 차단은 그대로다', async () => {
+    const fetchImpl = jest.fn<typeof fetch>(async () => respond(BODY));
+    const { keys } = provider({ API_ID: 'id-1', API_SECRET: SECRET });
+    const results = await crawlStaticSource({
+      config: config({ 'X-Client-Id': '{{key:API_ID}}', 'X-Client-Secret': '{{key:API_SECRET}}', Cookie: 'a=b', Authorization: 'Bearer x', 'accept-language': 'ko' }),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      keys,
+    });
+    const sent = fetchImpl.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(sent['x-client-id']).toBe('id-1');
+    expect(sent['x-client-secret']).toBe(SECRET);
+    expect(sent['accept-language']).toBe('ko');
+    expect(sent.cookie).toBeUndefined();
+    expect(sent.authorization).toBeUndefined();
+    expect(JSON.stringify(results)).not.toContain(SECRET);
+    // 🔴 JSON 글자에 섞인 태그를 걷고 엔티티를 푼다.
+    expect(values(results[0].extractions)).toEqual([['유시몰 치약 & 칫솔', '1200']]);
+  });
+
+  it('키가 없으면 key_missing(이름만)으로 끝나고 요청을 보내지 않는다', async () => {
+    const fetchImpl = jest.fn<typeof fetch>(async () => respond(BODY));
+    const { keys } = provider({ API_ID: 'id-1' });
+    const error = await crawlStaticSource({ config: config({ a: '{{key:API_ID}}', b: '{{key:API_SECRET}}' }), fetchImpl: fetchImpl as unknown as typeof fetch, keys }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiKeyMissingError);
+    expect((error as ApiKeyMissingError).missing).toEqual(['API_SECRET']);
+    expect((error as Error).message).not.toContain('id-1');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    // 공급자가 없어도(하이브 밖) 같은 실패다.
+    await expect(crawlStaticSource({ config: config({ a: '{{key:API_ID}}' }), fetchImpl: fetchImpl as unknown as typeof fetch })).rejects.toBeInstanceOf(ApiKeyMissingError);
+  });
+
+  it('🔴 리다이렉트로 다른 출처에 닿으면 키 머리를 빼고 보낸다', async () => {
+    const fetchImpl = jest.fn<typeof fetch>(async (url) =>
+      String(url).startsWith('https://example.com') ? new Response(null, { status: 302, headers: { location: 'https://example.org/x' } }) : respond(BODY),
+    );
+    const { keys } = provider({ API_ID: SECRET });
+    await crawlStaticSource({ config: config({ 'X-Client-Id': '{{key:API_ID}}' }), fetchImpl: fetchImpl as unknown as typeof fetch, keys });
+    expect((fetchImpl.mock.calls[0][1]?.headers as Record<string, string>)['x-client-id']).toBe(SECRET);
+    expect((fetchImpl.mock.calls[1][1]?.headers as Record<string, string>)['x-client-id']).toBeUndefined();
+  });
+
+  it('자리표시가 없는 설정은 공급자를 부르지 않는다', async () => {
+    const { keys, asked } = provider({});
+    await crawlStaticSource({ config: config({ 'accept-language': 'ko' }), fetchImpl: (async () => respond(BODY)) as unknown as typeof fetch, keys });
+    expect(asked).toEqual([]);
   });
 });
