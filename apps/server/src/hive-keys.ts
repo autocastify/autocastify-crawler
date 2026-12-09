@@ -26,6 +26,15 @@ export const KEY_REQUEST_COOLDOWN_MS = 60 * 60 * 1000;
 /** 실패한 키 표식 파일의 이름이다 — 데이터 폴더 바로 아래. */
 export const LOGIN_FAILURES_FILE = 'login-failures.json';
 
+/** 키 읽기·청하기 실패를 「키 없음」과 가르는 까닭이다 — 값은 담지 않는다. */
+function httpReason(status: number): string {
+  if (status === 401) return '인증 거절(HIVE_APP_TOKEN 확인)';
+  if (status === 403) return '설명 파일 keys에 없는 이름';
+  if (status === 429) return '요청이 너무 잦음';
+  if (status === 404) return '없는 하이브 앱 API 경로';
+  return '하이브 앱 API 오류';
+}
+
 /** 하이브가 `HIVE_APP_API`를 줄 때 그 `keys.read`·`keys.request`로 통신하는 구현이다. */
 export function createHiveKeysTransport(env: NodeJS.ProcessEnv = process.env, log: (message: string) => void = (m) => console.error(m)): HiveKeysTransport | undefined {
   const api = env.HIVE_APP_API?.trim();
@@ -39,13 +48,13 @@ export function createHiveKeysTransport(env: NodeJS.ProcessEnv = process.env, lo
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5_000),
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`${httpReason(response.status)} (HTTP ${response.status})`);
     return (await response.json()) as Record<string, unknown>;
   };
   return {
     async read(names) {
       try {
-        const body = await post('/v1/keys/read', { names });
+        const body = await post('/v1/keys.read', { names });
         const values = (body.values ?? {}) as Record<string, unknown>;
         const out: Record<string, string> = {};
         for (const name of names) if (typeof values[name] === 'string' && values[name] !== '') out[name] = values[name] as string;
@@ -57,7 +66,7 @@ export function createHiveKeysTransport(env: NodeJS.ProcessEnv = process.env, lo
     },
     async request(names, reason) {
       try {
-        await post('/v1/keys/request', { names, reason });
+        await post('/v1/keys.request', { names, reason });
       } catch (error) {
         log(`키 청하기 실패: ${error instanceof Error ? error.message : String(error)}`);
       }
