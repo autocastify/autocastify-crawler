@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { App, InputError } from './app.js';
 import { CrawlFailure } from './errors.js';
 import { FAILURE_HINTS } from './failure.js';
+import { UI_PAGE } from './ui-page.js';
 
 const BODY_LIMIT = 4 * 1024 * 1024;
 
@@ -46,14 +47,20 @@ export interface HttpHandle {
   close(): Promise<void>;
 }
 
+/** 앱 화면 설정이다. 주면 `GET /`(화면)과 `/ui/*`가 열리고, `origin`의 브라우저 요청만 받는다. */
+export interface UiOptions {
+  /** 화면이 떠 있는 곳의 Origin(하이브 로컬 주소 `HIVE_APP_ORIGIN`). 이 밖의 `Origin`이 붙은 요청은 거절한다. */
+  origin?: string;
+}
+
 /**
  * 얇은 HTTP 서버를 `127.0.0.1`에만 묶어 띄운다. 인증은 없다 — 대신 브라우저가 보낸 요청(`Origin` 있음)과
  * 허용 목록 밖의 `Host`(DNS rebinding)는 거절한다. `port`가 0이면 빈 포트를 고른다.
  */
-export async function startHttpServer(app: App, port: number, log: (message: string) => void = (m) => console.error(m)): Promise<HttpHandle> {
+export async function startHttpServer(app: App, port: number, log: (message: string) => void = (m) => console.error(m), ui?: UiOptions): Promise<HttpHandle> {
   let actualPort = port;
   const server: Server = createServer((req, res) => {
-    handle(app, () => actualPort, req, res).catch((error: unknown) => {
+    handle(app, () => actualPort, req, res, ui).catch((error: unknown) => {
       if (error instanceof InputError) return send(res, error.cause === 'not_found' ? 404 : 400, { ok: false, cause: error.cause, message: error.message, hint: error.hint ?? '', error: error.message });
       if (error instanceof CrawlFailure) return send(res, 422, { ok: false, cause: error.kind, message: error.message, hint: FAILURE_HINTS[error.kind] ?? '', error: error.message });
       log(`요청 처리 실패: ${error instanceof Error ? error.message : String(error)}`);
@@ -77,14 +84,47 @@ export async function startHttpServer(app: App, port: number, log: (message: str
   };
 }
 
-async function handle(app: App, port: () => number, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.headers.origin !== undefined || ![`127.0.0.1:${port()}`, `localhost:${port()}`].includes(req.headers.host ?? '')) {
+function normalizeOrigin(origin: string | undefined): string | undefined {
+  if (origin === undefined || origin === '') return undefined;
+  try {
+    return new URL(origin).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 화면을 여는 쪽이 정한 Origin의 host 부분. 잘못된 값이면 `undefined`. */
+function originHost(origin: string | undefined): string | undefined {
+  if (origin === undefined || origin === '') return undefined;
+  try {
+    return new URL(origin).host;
+  } catch {
+    return undefined;
+  }
+}
+
+async function handle(app: App, port: () => number, req: IncomingMessage, res: ServerResponse, ui?: UiOptions): Promise<void> {
+  // 🔴 화면 모드에서도 정한 Origin 밖의 브라우저 요청(쓰기든 읽기든)과 허용 목록 밖의 Host는 거절한다.
+  const allowedOrigin = normalizeOrigin(ui?.origin);
+  const hosts = [`127.0.0.1:${port()}`, `localhost:${port()}`, ...(ui === undefined ? [] : [originHost(ui.origin)].filter((h): h is string => h !== undefined))];
+  const origin = req.headers.origin;
+  if ((origin !== undefined && origin !== allowedOrigin) || !hosts.includes(req.headers.host ?? '')) {
     return send(res, 403, { error: 'forbidden' });
   }
   const path = (req.url ?? '').split('?')[0].replace(/\/+$/, '') || '/';
   const method = req.method ?? 'GET';
 
   if (path === '/health' && method === 'GET') return send(res, 200, { ok: true });
+  if (ui !== undefined) {
+    if (path === '/' && method === 'GET') {
+      res.statusCode = 200;
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return void res.end(UI_PAGE);
+    }
+    if (path === '/ui/overview' && method === 'GET') return send(res, 200, { configs: app.uiOverview() });
+    const uiConfig = /^\/ui\/configs\/([^/]+)$/.exec(path);
+    if (uiConfig && method === 'GET') return send(res, 200, app.uiDetail(decodeURIComponent(uiConfig[1])));
+  }
   if (path === '/v1/configs' && method === 'GET') return send(res, 200, { configs: app.store.listConfigs() });
   if (path === '/v1/configs/find' && method === 'GET') {
     const q = new URL(req.url ?? '', 'http://x').searchParams;
