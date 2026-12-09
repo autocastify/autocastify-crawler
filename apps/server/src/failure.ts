@@ -57,7 +57,8 @@ export function judgeResults(results: CollectionResult[], configs: CollectionCon
 }
 
 const CAPTCHA = /captcha|캡차|recaptcha|hcaptcha|turnstile|cf-mitigated|are you (a )?human|로봇이 아닙니다/i;
-const KEY_MISSING = /KEY_MISSING|key_missing/;
+// 🔴 `LOGIN_KEY_MISSING`(로그인 키 없음)은 login_required다 — 그 안의 `KEY_MISSING`을 요청 머리 키 없음으로 읽지 않게 앞에 영문 대문자·밑줄이 없을 때만 맞춘다.
+const KEY_MISSING = /(?<![A-Z_])KEY_MISSING|\bkey_missing/;
 const LOGIN = /login[_ -]?required|로그인이? 필요|sign[ -]?in required|\b401\b|unauthorized/i;
 const BLOCKED = /\b403\b|\b429\b|forbidden|access denied|ERR_BLOCKED|too many requests|차단|OUTBOUND_HOST_PAUSED|unsafe address|UNSAFE_REDIRECT|바깥 호스트 요청이 멈/i;
 const STRUCTURE = /SELECTOR_NOT_FOUND|CollectionSelector(NotFound|Invalid)Error|selector.*(not found|못 찾)|행이 0건|값 꼴/i;
