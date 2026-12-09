@@ -112,6 +112,15 @@ const macroSpecSchema = z.union([
   }),
 ]);
 
+const loginSpecSchema = z.object({
+  usernameSelector: z.string(),
+  passwordSelector: z.string(),
+  submitSelector: z.string(),
+  usernameKey: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, '키 이름은 영문·숫자·_ 64자 이내(예: LOGIN_EXAMPLE_COM_USER)'),
+  passwordKey: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, '키 이름은 영문·숫자·_ 64자 이내(예: LOGIN_EXAMPLE_COM_PASS)'),
+  afterLogin: z.array(z.object({ when: z.string().optional(), click: z.string() })).optional(),
+});
+
 const converterSpecSchema = z.union([
   z.object({ action: z.literal('EXPRESS'), code: z.string(), context: z.record(z.string(), z.unknown()).optional() }),
   z.object({ action: z.literal('CONCAT'), text: z.string(), position: converterConcatPositionSchema.optional() }),
@@ -322,6 +331,10 @@ export function createWebCrawlerConfigRequestSchema({ android = true, ai = true 
     /** 직전 성공 결과와 같으면 저장을 건너뛸지. 생략하면 건너뛴다. */
     dedupeUnchanged: z.boolean().optional(),
     macroSpecs: z.array(macroSpecSchema).optional(),
+    loginUrlPattern: z.string().optional().describe('로그인 화면으로 알아챌 주소 패턴(정규식). 이 주소에 닿으면 로그인 화면으로 본다.'),
+    loginTarget: z.string().optional().describe('보이면 로그인 화면으로 알아챌 요소의 선택자.'),
+    login: loginSpecSchema.optional().describe('로그인 화면이 뜨면 키로 로그인하는 단계. 값이 아니라 키 이름만 적는다(키 관리에 LOGIN_로 시작하는 이름으로 넣는다). 키가 없으면 청하고 그 수집은 로그인이 필요하다는 까닭으로 실패한다.'),
+    hostLogins: z.record(z.string(), loginSpecSchema).optional().describe('호스트별 로그인 단계. 로그인이 다른 호스트(SSO)에서 열릴 때 호스트 이름을 키로 적는다.'),
     collectionConfigs: z.array(collectionConfigSchema),
   });
 }

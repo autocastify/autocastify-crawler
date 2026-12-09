@@ -12,6 +12,7 @@ import type { WebCrawlerExtractor } from './web-crawler-extractor.class.js';
 import { waitForCollectionSelector } from './collection-selector.js';
 import { startResponseCapture } from './response-capture.js';
 import { UnsafeRedirectError } from './content-analysis/url-safety.js';
+import { ensureLoggedIn, type LoginKeyProvider } from './login.js';
 
 /**
  * 이 요청을 보내도 되는지 판정한다. 리다이렉트·하위 자원 요청까지 전부 지난다.
@@ -31,6 +32,7 @@ export class WebCrawler extends AbstractWebCrawlerProcessor {
     private readonly onNavigation?: NavigationObserver,
     webCrawlerExtractor?: WebCrawlerExtractor,
     private readonly requestGuard?: CrawlRequestGuard,
+    private readonly loginKeys?: LoginKeyProvider,
   ) {
     super(
       browser,
@@ -101,6 +103,8 @@ export class WebCrawler extends AbstractWebCrawlerProcessor {
         }
         throw error;
       }
+
+      await ensureLoggedIn({ page, spec: this._webCrawlerSpec, requestedUrl: url, collection: collectionConfig, keys: this.loginKeys, timeout });
 
       await this.macro(page, 'PAGE');
 

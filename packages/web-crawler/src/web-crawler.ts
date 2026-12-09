@@ -8,6 +8,7 @@ import { DefaultPaginationPageNumbersProcessor } from './core/pagination-page-nu
 import { DefaultPaginationWebCrawler } from './core/pagination-web-crawler.class.js';
 import { WebCrawler } from './core/web-crawler.class.js';
 import type { CrawlRequestGuard } from './core/web-crawler.class.js';
+import type { LoginKeyProvider } from './core/login.js';
 import type { CrawlerBrowser } from './core/browser-port.js';
 import type { ExtraExtractionProfileResolver } from './core/web-crawler-extra-collector.class.js';
 import type { WebCrawlerExtractor } from './core/web-crawler-extractor.class.js';
@@ -32,6 +33,8 @@ export const crawl = async (
    * 최상위 설정 주소는 사람이 넣은 것이고, 거기 걸면 로컬 fixture 설정이 죽는다.
    */
   requestGuard?: CrawlRequestGuard,
+  /** 로그인 화면을 알아챘을 때 키를 내주는 쪽. 안 넘기면 로그인을 풀지 않는다. */
+  loginKeys?: LoginKeyProvider,
 ): Promise<CollectionResult[]> => {
   const { collectionConfigs } = requiredWebCrawlerConfig;
 
@@ -59,6 +62,7 @@ export const crawl = async (
           onNavigation,
           webCrawlerExtractor,
           requestGuard,
+          loginKeys,
         );
         let collectionResult = await webCrawler.process(collectionConfig);
 
@@ -104,6 +108,7 @@ export const concurrencyCrawlPage = (
   onNavigation?: NavigationObserver,
   webCrawlerExtractor?: WebCrawlerExtractor,
   requestGuard?: CrawlRequestGuard,
+  loginKeys?: LoginKeyProvider,
 ): Promise<CollectionResult[]> => {
   // ⚠️ **`requestGuard`를 안 넘기면 요청 가드를 걸지 않는다.** 최상위 설정 주소를 사람이 넣는 쪽은 켜면
   // 로컬 fixture 설정(`http://127.0.0.1:8899/...`)이 죽는다 — 설정을 AI가 쓰는 서버만 넘긴다.
@@ -122,5 +127,6 @@ export const concurrencyCrawlPage = (
     onNavigation,
     webCrawlerExtractor,
     requestGuard,
+    loginKeys,
   );
 };

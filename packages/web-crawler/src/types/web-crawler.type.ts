@@ -111,6 +111,36 @@ export interface WebCrawlerSpec {
    */
   dedupeUnchanged?: boolean;
   macroSpecs?: MacroSpec[];
+  /** 로그인 화면으로 알아챌 주소 패턴(정규식 문자열). 이 주소에 닿으면 로그인 화면이다. */
+  loginUrlPattern?: string;
+  /** 보이면 로그인 화면으로 알아챌 요소의 선택자. */
+  loginTarget?: string;
+  /** 로그인 화면에서 키로 로그인하는 단계. `hostLogins`에 그 호스트가 있으면 그쪽이 우선이다. */
+  login?: LoginSpec;
+  /** 호스트별 로그인 단계(SSO처럼 로그인이 다른 호스트에서 열릴 때). 키는 호스트 이름이다. */
+  hostLogins?: Record<string, LoginSpec>;
+}
+
+/** 로그인 뒤에 누를 단추 규칙(약관 동의·「다른 기기 로그아웃」 안내 등)이다. 규칙마다 한 시도에 최대 3번 누른다. */
+export interface AfterLoginRule {
+  /** 이 선택자가 보일 때만 누른다. 생략하면 `click`이 보이면 누른다. */
+  when?: string;
+  click: string;
+}
+
+/**
+ * 로그인 한 단계다. 🔴 값이 아니라 **키 이름**만 담는다 — 값은 키 관리(앱 범위 키)에서 온다.
+ * 재생기 시나리오의 login과 같은 이름·뜻이다(`usernameKey`·`passwordKey`·`afterLogin`).
+ */
+export interface LoginSpec {
+  usernameSelector: string;
+  passwordSelector: string;
+  submitSelector: string;
+  /** 아이디 키 이름. 예: `LOGIN_EXAMPLE_COM_USER`. */
+  usernameKey: string;
+  /** 비밀번호 키 이름. 예: `LOGIN_EXAMPLE_COM_PASS`. */
+  passwordKey: string;
+  afterLogin?: AfterLoginRule[];
 }
 
 /** 기존 저장 설정의 Puppeteer 옵션을 읽기 위한 호환 계약이다. */

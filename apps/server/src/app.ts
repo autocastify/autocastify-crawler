@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ChromeNotFoundError, SecretError, setDefaultSecretResolver, type SecretResolver } from '@autocast/browser';
-import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, isSafeCrawlUrl, previewWebCrawler, webCrawlerConfigRequestSchema, type CollectionResult, type NavigationObservation, type WebCrawlerConfig } from '@autocast/web-crawler';
+import { applyArgsToUrl, buildExtractionScript, HumanBrowserPayloadError, inferValueShapesFromTable, isSafeCrawlUrl, previewWebCrawler, webCrawlerConfigRequestSchema, type CollectionResult, type LoginKeyProvider, type NavigationObservation, type WebCrawlerConfig } from '@autocast/web-crawler';
 import { applyDataDirEnv, DATA_LAYOUT, resolveDataDir, resolveProfileDir } from './data-dir.js';
 import { clipCell, DEFAULT_MAX_PARALLEL, HEAD_ROWS, JobRunner, type CrawlExecutor, type FullResult, type JobSummary } from './job-runner.js';
 import { findConfigs, type ConfigMatch } from './config-find.js';
@@ -13,6 +13,7 @@ import { CrawlFailure, InputError } from './errors.js';
 import { classifyFailure, FAILURE_HINTS, judgeResults, ShapeMismatchError } from './failure.js';
 import { ProfileSessions, type ProfileAct } from './profile-sessions.js';
 import type { BrowserLauncher } from '@autocast/browser';
+import { createHiveKeysTransport, HiveLoginKeys } from './hive-keys.js';
 import { createNotifier, type Notifier } from './notify.js';
 import { Store, type JobRecord } from './store.js';
 
@@ -118,6 +119,8 @@ export interface AppOptions {
   dataDir?: string;
   notify?: Notifier;
   execute?: CrawlExecutor;
+  /** 로그인 키 공급자. 기본은 하이브 키 관리(`HIVE_APP_API`)에서 읽는 {@link HiveLoginKeys}(시험이 바꿔 끼운다). */
+  loginKeys?: LoginKeyProvider;
   /** 동시에 도는 수집 수 상한. 기본은 환경 변수 `CRAWLER_MAX_PARALLEL`, 없으면 3. */
   maxParallel?: number;
   /** 로그인 프로필 세션이 브라우저를 띄우는 방법. 기본은 Puppeteer(시험에서 바꿔 끼운다). */
@@ -135,16 +138,19 @@ export class App {
   readonly store: Store;
   readonly runner: JobRunner;
   readonly profiles: ProfileSessions;
+  private readonly loginKeys: LoginKeyProvider;
 
   constructor(options: AppOptions = {}) {
     const env = options.env ?? process.env;
     this.dataDir = options.dataDir ?? resolveDataDir(env);
     applyDataDirEnv(env, this.dataDir);
     this.store = new Store(join(this.dataDir, DATA_LAYOUT.db));
+    this.loginKeys = options.loginKeys ?? new HiveLoginKeys(this.dataDir, createHiveKeysTransport(env, options.log));
     this.runner = new JobRunner({
       store: this.store,
       dataDir: this.dataDir,
       notify: options.notify ?? createNotifier(env, options.log),
+      loginKeys: this.loginKeys,
       ...(options.execute === undefined ? {} : { execute: options.execute }),
       maxParallel: options.maxParallel ?? parseMaxParallel(env.CRAWLER_MAX_PARALLEL),
       ...(options.log === undefined ? {} : { log: options.log }),
@@ -213,6 +219,7 @@ export class App {
         ...(input.args === undefined ? {} : { args: input.args }),
         browserOptions: { userDataDir: resolveProfileDir(this.dataDir, 'try') },
         requestGuard: (url) => isSafeCrawlUrl(url),
+        loginKeys: this.loginKeys,
         onCollections: (collections) => (raw = collections),
       });
     } catch (error) {
