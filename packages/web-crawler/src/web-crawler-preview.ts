@@ -17,6 +17,7 @@ import type {
   WebCrawlerConfig,
 } from './types/web-crawler.type.js';
 import { executeWebCrawler } from './web-crawler-runtime.js';
+import type { LoginKeyProvider } from './core/login.js';
 import type { CrawlRequestGuard } from './core/web-crawler.class.js';
 
 /**
@@ -122,6 +123,8 @@ export interface PreviewWebCrawlerOptions {
   browserOptions?: BrowserOptions;
   /** 요청마다 주소를 보는 가드 — `executeWebCrawler`의 `requestGuard`로 넘어간다. */
   requestGuard?: CrawlRequestGuard;
+  /** 로그인 화면을 알아챘을 때 키를 내주는 쪽 — `executeWebCrawler`의 `loginKeys`로 넘어간다. */
+  loginKeys?: LoginKeyProvider;
   /**
    * 추출을 무엇이 하는가. 🔴 **기본은 `config`** — 안 고르면 지금과 완전히 같게 돈다.
    *
@@ -295,6 +298,7 @@ export async function previewWebCrawler({
   launcher = new PuppeteerBrowserLauncher(),
   browserOptions,
   requestGuard,
+  loginKeys,
   extractor = 'config',
   onCollections,
 }: PreviewWebCrawlerOptions): Promise<PreviewResult> {
@@ -308,6 +312,7 @@ export async function previewWebCrawler({
     launcher,
     ...(browserOptions === undefined ? {} : { browserOptions }),
     ...(requestGuard === undefined ? {} : { requestGuard }),
+    ...(loginKeys === undefined ? {} : { loginKeys }),
     onNavigation: (observation) => navigations.set(observation.dataKey, observation),
     extractor,
     ...(extractor === 'engine'

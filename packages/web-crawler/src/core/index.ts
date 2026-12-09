@@ -21,3 +21,4 @@ export * from './fetch-source.js';
 export * from './android-source-crawler.js';
 export * from './android-source-driver.js';
 export * from './static-source-crawler.js';
+export * from './login.js';

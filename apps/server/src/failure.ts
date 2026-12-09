@@ -27,7 +27,7 @@ export class ShapeMismatchError extends Error {
 /** 실패 까닭마다 호출자가 다음에 할 일 — 계약 오류의 `hint`다. */
 export const FAILURE_HINTS: Record<string, string> = {
   structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인). 늘 비는 선택 칸이 있으면 shapeCheck:false로 끄거나 quality.requiredFields로 꼭 있어야 할 칸만 지정한다.',
-  login_required: '로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
+  login_required: '설정에 login(키 이름)·loginUrlPattern을 적고 키 관리에 LOGIN_ 키를 넣거나(키가 없으면 하이브가 사람에게 청했다), 로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
   captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
   blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
   timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',

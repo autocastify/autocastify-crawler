@@ -5,7 +5,8 @@
   "contract": 1,
   "version": "1.0.0",
   "run": { "command": "scripts/hive-app.sh" },
-  "permissions": ["notify"],
+  "keys": ["LOGIN_*"],
+  "permissions": ["notify", "keys.read", "keys.request"],
   "ui": { "path": "/" },
   "actions_write": ["save_config", "collect_save", "profile_open", "profile_act", "profile_close"]
 }

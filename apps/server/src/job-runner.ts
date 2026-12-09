@@ -16,6 +16,7 @@ import {
   type BrowserOptions,
   type CollectionResult,
   type ExtractionSpec,
+  type LoginKeyProvider,
   type NavigationObservation,
   type WebCrawlerConfig,
 } from '@autocast/web-crawler';
@@ -82,7 +83,7 @@ export interface FullResult {
 }
 
 /** 수집을 돌리는 함수다. `launcher`를 주면 그것으로 브라우저를 띄운다(파일 받기가 닫기 전에 쿠키를 읽으려고 감싼 것). */
-export type CrawlExecutor = (options: { config: WebCrawlerConfig; browserOptions: BrowserOptions; launcher?: BrowserLauncher; onNavigation?: (observation: NavigationObservation) => void }) => Promise<CollectionResult[]>;
+export type CrawlExecutor = (options: { config: WebCrawlerConfig; browserOptions: BrowserOptions; launcher?: BrowserLauncher; loginKeys?: LoginKeyProvider; onNavigation?: (observation: NavigationObservation) => void }) => Promise<CollectionResult[]>;
 
 /**
  * 브라우저를 닫기 직전에 그 브라우저가 쥔 쿠키를 모아 두는 launcher다.
@@ -112,6 +113,8 @@ export interface JobRunnerOptions {
   store: Store;
   dataDir: string;
   notify: Notifier;
+  /** 로그인 화면을 알아챘을 때 키를 내주는 쪽(하이브 키 관리). 없으면 로그인을 풀지 않는다. */
+  loginKeys?: LoginKeyProvider;
   /** 시험에서 바꿔 끼운다. 기본은 `executeWebCrawler`. */
   execute?: CrawlExecutor;
   /** 동시에 도는 수집 수 상한. 기본 {@link DEFAULT_MAX_PARALLEL}. */
@@ -275,7 +278,7 @@ export class JobRunner {
       const requested = config.browserOptions?.userDataDir;
       const browserOptions: BrowserOptions = profileName(config) === null ? {} : { userDataDir: resolveProfileDir(dataDir, requested) };
       const capturing = downloadKeys(config).size > 0 ? new CookieCapturingLauncher() : undefined;
-      const results = await this.execute({ config, browserOptions, onNavigation: (o) => observations.push(o), ...(capturing === undefined ? {} : { launcher: capturing }) });
+      const results = await this.execute({ config, browserOptions, ...(this.options.loginKeys === undefined ? {} : { loginKeys: this.options.loginKeys }), onNavigation: (o) => observations.push(o), ...(capturing === undefined ? {} : { launcher: capturing }) });
       if (this.cancelled.has(id)) return;
       this.judge(config, results);
       const files = await this.download(config, results, filesDir, capturing?.cookies ?? []);
