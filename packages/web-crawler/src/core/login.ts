@@ -202,9 +202,17 @@ export async function ensureLoggedIn(options: { page: CrawlerPage; spec: WebCraw
     const credentials = await keys.credentials({ usernameKey: login.usernameKey, passwordKey: login.passwordKey }, { host, title: spec.title });
     if (credentials.status === 'missing') throw new LoginKeyMissingError(credentials.missing);
     if (credentials.status === 'rejected') throw new LoginFailedError('앞서 실패한 키라 다시 넣지 않았다 — 키 값을 고친 뒤 다시 한다');
+    // 🔴 키를 받아 오는 사이 다른 호스트로 넘어갔으면 채우지 않는다 — 승인한 호스트에서만 값을 넣는다.
+    const assertSameHost = (): void => {
+      if (hostOf(page.url()) !== host) throw new LoginFailedError(`${host}에서 키를 받은 사이 다른 호스트로 넘어가 채우지 않았다`);
+    };
+    assertSameHost();
     await fill(page, login.usernameSelector, credentials.username);
+    assertSameHost();
     await fill(page, login.passwordSelector, credentials.password);
+    assertSameHost();
     await page.waitForSelector(login.submitSelector, { visible: true });
+    assertSameHost();
     await page.click(login.submitSelector);
     // 로그인 화면을 벗어날 때까지 기다린다. 못 벗어나면 이 키는 틀린 것으로 본다.
     const deadline = Date.now() + Math.min(LOGIN_WAIT_MS, options.timeout ?? LOGIN_WAIT_MS);
