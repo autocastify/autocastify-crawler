@@ -4,7 +4,6 @@
  */
 import { describe, expect, it, jest } from '@jest/globals';
 import pLimit from 'p-limit';
-import { UnsafeRedirectError } from '../../src/core/content-analysis/url-safety.js';
 import type {
   CollectionResult,
   CrawlerBrowser,
@@ -12,7 +11,16 @@ import type {
   ExtractionResult,
   RequiredWebCrawlerConfig,
 } from '../../src/index.js';
+import { UnsafeRedirectError } from '../../src/core/content-analysis/url-safety.js';
 import { DefaultWebCrawlerExtraCollector } from '../../src/core/web-crawler-extra-collector.class.js';
+
+/**
+ * 🔴 수집 주소 가드는 이름 풀이에 실패한 주소를 막는다(fail-closed, 4a21ed5). 시험이 쓰는 `news.example` 같은 가짜 호스트는
+ * 실제 DNS로는 풀리지 않으므로, 이름 풀이만 공개 주소로 고정한다 — 사설·loopback·스킴 판정은 그대로 실제 가드를 탄다.
+ */
+jest.mock('node:dns/promises', () => ({
+  lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+}));
 
 const browser = {} as CrawlerBrowser;
 const baseSpec = { title: 'test', url: 'https://portal.example', maxConcurrency: 1 };

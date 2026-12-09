@@ -2,7 +2,12 @@
  * @author Seok Kyun. Choi.
  * @since 2026-09-29
  */
-import { browserLaunchEnv, hasDisplay, isDisplayLaunchFailure, shouldForceHeadless } from '../src/display.js';
+import { browserLaunchEnv, hasDisplay as hasDisplayOn, isDisplayLaunchFailure, shouldForceHeadless as shouldForceHeadlessOn } from '../src/display.js';
+
+// 🔴 소켓 판정은 리눅스 전용이다 — 맥·윈도우는 늘 화면이 있다고 본다. 시험이 돌리는 OS에 따라 갈리지 않게 리눅스로 고정한다.
+const hasDisplay = (env: NodeJS.ProcessEnv, socketExists: (path: string) => boolean) => hasDisplayOn(env, socketExists, 'linux');
+const shouldForceHeadless = (requested: boolean | 'shell' | undefined, env: NodeJS.ProcessEnv, socketExists: (path: string) => boolean) =>
+  shouldForceHeadlessOn(requested, env, socketExists, 'linux');
 
 const socketsAt = (...paths: string[]) => (path: string) => paths.includes(path);
 const noSockets = socketsAt();
@@ -49,6 +54,13 @@ describe('쓸 수 있는 표시 장치 — 환경변수만이 아니라 소켓�
     expect(shouldForceHeadless(true, {}, noSockets)).toBe(false);
     expect(shouldForceHeadless(undefined, {}, noSockets)).toBe(false);
     expect(shouldForceHeadless('shell', {}, noSockets)).toBe(false);
+  });
+});
+
+describe('맥·윈도우는 소켓과 무관하게 화면이 있다', () => {
+  it.each(['darwin', 'win32'] as const)('%s', (platform) => {
+    expect(hasDisplayOn({}, noSockets, platform)).toBe(true);
+    expect(shouldForceHeadlessOn(false, {}, noSockets, platform)).toBe(false);
   });
 });
 
