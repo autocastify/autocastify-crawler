@@ -3,6 +3,8 @@
  * @since 2026-12-09
  */
 
+import { LENS_JS } from './lens-message.js';
+
 /**
  * 앱 화면(`GET /`)이다 — 설정 목록, 설정 하나의 선택자·칸·최근 결과, 「시험 수집」 단추.
  * 🔴 요청 주소는 전부 **상대 경로**다(`ui/…`·`v1/…`) — 하이브가 `/apps/<id>/` 접두를 떼고 넘기므로 `/`로 시작하면 길을 잃는다.
@@ -25,6 +27,7 @@ pre{background:#8881;padding:8px;overflow:auto;font-size:12px}
 <div id="list"></div>
 <div id="detail"></div>
 <script>
+${LENS_JS}
 const $=(id)=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined&&text!==null)e.textContent=String(text);if(cls)e.className=cls;return e};
 const j=async(path,init)=>{const r=await fetch(path,init);const b=await r.json().catch(()=>({}));if(!r.ok)throw new Error(b.message||b.error||('HTTP '+r.status));return b};
@@ -49,10 +52,12 @@ function resultView(summary){
     w.append(table(hs,c.head.map((r)=>hs.map((k)=>r[k]===undefined||r[k]===null?'':typeof r[k]==='object'?JSON.stringify(r[k]):r[k]))))});
   return w}
 function specs(list,depth){return (list||[]).flatMap((s)=>[[('\\u3000'.repeat(depth))+(s.dataName||s.dataKey),s.dataKey,s.selector,s.contentType||'',s.dataType||''],...specs(s.extractionSpecs,depth+1)])}
+let current=null;
+function lensButton(name,config){const b=el('button','웹 렌즈로 보정');b.onclick=()=>openLens(name,config);return b}
 async function openConfig(name){
   const box=$('detail');box.replaceChildren(el('p','불러오는 중…','mut'));
   try{
-    const d=await j('ui/configs/'+encodeURIComponent(name));const c=d.config;
+    const d=await j('ui/configs/'+encodeURIComponent(name));const c=d.config;current={name,config:c};
     const w=el('div');w.append(el('h2','설정: '+d.name+(c.title?' · '+c.title:'')),el('p',c.url,'mut'));
     (c.collectionConfigs||[]).forEach((cc)=>{w.append(el('p','묶음 '+(cc.dataName||cc.dataKey)+' — 선택자 '+cc.selector));
       w.append(table(['칸','키','선택자','내용','형'],specs(cc.extractionSpecs,0)))});
@@ -61,7 +66,7 @@ async function openConfig(name){
     if(d.lastResult){const r=resultView(d.lastResult.summary);r.prepend(el('p',when(d.lastResult.finishedAt),'mut'));w.lastChild.replaceWith(r)}
     const btn=el('button','시험 수집');const out=el('div');
     btn.onclick=()=>tryCollect(name,btn,out);
-    w.append(el('h2','시험 수집'),el('p','저장된 설정으로 한 번 돌려 결과 앞 몇 행을 본다. 고칠 곳은 웹 렌즈에서 보정한다.','mut'),btn,out);
+    w.append(el('h2','시험 수집'),el('p','저장된 설정으로 한 번 돌려 결과 앞 몇 행을 본다. 고칠 곳은 웹 렌즈에서 보정한다.','mut'),btn,' ',lensButton(name,c),out);
     box.replaceChildren(w);
   }catch(e){box.replaceChildren(el('p','설정을 못 열었다: '+e.message,'err'))}
 }
@@ -73,7 +78,7 @@ async function tryCollect(name,btn,out){
       await new Promise((r)=>setTimeout(r,1000));
       const v=await j('v1/crawls/'+encodeURIComponent(id));
       if(v.state==='done'){out.replaceChildren(el('p','끝났다','ok'),v.summary?resultView(v.summary):el('p','결과가 없다','mut'));break}
-      if(v.state==='failed'){out.replaceChildren(el('p','실패: '+(v.failureKind||'error')+' — '+(v.error||''),'err'));break}
+      if(v.state==='failed'){out.replaceChildren(el('p','실패: '+(v.failureKind||'error')+' — '+(v.error||''),'err'),...(current&&current.name===name?[lensButton(name,current.config)]:[]));break}
       if(i===599)out.replaceChildren(el('p','시간이 지나도 안 끝났다. 작업 '+id,'err'));
     }
   }catch(e){out.replaceChildren(el('p','시험 수집을 못 냈다: '+e.message,'err'))}
