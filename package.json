@@ -1,6 +1,6 @@
 {
   "name": "autocastify-crawler",
-  "description": "웹 수집기 공통 코드 — 브라우저·추출 엔진·웹 크롤러",
+  "description": "웹수집기 공통 코드 — 브라우저·추출 엔진·웹 크롤러",
   "private": true,
   "type": "module",
   "scripts": {

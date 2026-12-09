@@ -2,7 +2,7 @@
   "name": "@autocast/crawler-server",
   "version": "1.0.0",
   "private": true,
-  "description": "웹 수집기 혼자 실행 서버 — 127.0.0.1 HTTP + stdio MCP, 데이터 폴더 하나",
+  "description": "웹수집기 혼자 실행 서버 — 127.0.0.1 HTTP + stdio MCP, 데이터 폴더 하나",
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json",
