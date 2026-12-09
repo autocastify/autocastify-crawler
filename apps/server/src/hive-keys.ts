@@ -5,7 +5,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { LoginCredentials, LoginKeyNames, LoginKeyProvider } from '@autocast/web-crawler';
+import type { LoginCredentials, LoginKeyNames, LoginKeyProvider, SecretValues } from '@autocast/web-crawler';
 
 /** 하이브 앱 API의 키 읽기 응답이다. 값은 이 앱 범위(`app:web-crawler`)의 키만 온다. */
 export interface KeysReadResult {
@@ -112,6 +112,17 @@ export class HiveLoginKeys implements LoginKeyProvider {
     const fingerprint = this.fingerprint(keys, username, password);
     if (this.load().failed.includes(fingerprint)) return { status: 'rejected' };
     return { status: 'ok', username, password, fingerprint };
+  }
+
+  /** 요청 머리의 `{{key:이름}}` 값이다 — 없으면 사람에게 청한다(같은 묶음은 한 시간에 한 번). */
+  async secrets(names: string[], context: { host: string; title: string }): Promise<SecretValues> {
+    if (this.transport === undefined) return { status: 'missing', missing: names };
+    const { values, missing } = await this.transport.read(names);
+    if (missing.length > 0) {
+      await this.requestOnce(missing, `웹수집기 「${context.title}」이(가) ${context.host}에 요청을 보내려면 이 키가 필요합니다`);
+      return { status: 'missing', missing };
+    }
+    return { status: 'ok', values };
   }
 
   reportFailure(fingerprint: string): void {

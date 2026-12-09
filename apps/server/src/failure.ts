@@ -13,7 +13,7 @@ import { evaluateResultQuality, judgeCollections, type CollectionConfig, type Co
  *  - `timeout`           시간 초과다.
  *  - `error`             위에 안 드는 그 밖의 오류.
  */
-export const FAILURE_KINDS = ['blocked', 'captcha', 'login_required', 'structure_changed', 'timeout', 'error'] as const;
+export const FAILURE_KINDS = ['blocked', 'captcha', 'login_required', 'key_missing', 'structure_changed', 'timeout', 'error'] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 
 /** 값 꼴·0행 판정이 던지는 오류다 — 구조가 바뀐 것으로 본다. */
@@ -28,6 +28,7 @@ export class ShapeMismatchError extends Error {
 export const FAILURE_HINTS: Record<string, string> = {
   structure_changed: '선택자·견본 값 꼴이 페이지와 맞는지 보고 설정을 고친다(시험 수집으로 다시 확인). 늘 비는 선택 칸이 있으면 shapeCheck:false로 끄거나 quality.requiredFields로 꼭 있어야 할 칸만 지정한다.',
   login_required: '설정에 login(키 이름)·loginUrlPattern을 적고 키 관리에 LOGIN_ 키를 넣거나(키가 없으면 하이브가 사람에게 청했다), 로그인 프로필로 로그인하거나 사람 브라우저 길(extract_script)로 간다.',
+  key_missing: '키 관리에 요청 머리의 키(메시지의 이름)를 넣으면 된다 — 하이브가 사람에게 청했다. 넣은 뒤 다시 수집한다.',
   captcha: '사람이 캡차를 풀어야 한다 — 사람 브라우저 길(extract_script)로 간다.',
   blocked: '잠시 뒤 다시 하거나 사람 브라우저 길(extract_script)로 간다.',
   timeout: '시간 제한을 늘리거나 제3자 요청 차단(browserOptions.blockThirdParty)을 확인한다.',
@@ -56,6 +57,7 @@ export function judgeResults(results: CollectionResult[], configs: CollectionCon
 }
 
 const CAPTCHA = /captcha|캡차|recaptcha|hcaptcha|turnstile|cf-mitigated|are you (a )?human|로봇이 아닙니다/i;
+const KEY_MISSING = /KEY_MISSING|key_missing/;
 const LOGIN = /login[_ -]?required|로그인이? 필요|sign[ -]?in required|\b401\b|unauthorized/i;
 const BLOCKED = /\b403\b|\b429\b|forbidden|access denied|ERR_BLOCKED|too many requests|차단|OUTBOUND_HOST_PAUSED|unsafe address|UNSAFE_REDIRECT|바깥 호스트 요청이 멈/i;
 const STRUCTURE = /SELECTOR_NOT_FOUND|CollectionSelector(NotFound|Invalid)Error|selector.*(not found|못 찾)|행이 0건|값 꼴/i;
@@ -92,6 +94,7 @@ export function classifyFailure(error: unknown, observations: readonly Navigatio
   const code = (error as { code?: unknown } | null)?.code;
   const text = typeof code === 'string' ? `${code} ${message}` : message;
   // 도달 지점이 가장 믿을 만한 단서다 — 구조·시간 초과·일반 오류는 그것으로 덮는다. 오류 글이 이미 캡차·로그인·차단을 말하면 그 글이 이긴다.
+  if (KEY_MISSING.test(text)) return 'key_missing';
   if (CAPTCHA.test(text)) return 'captcha';
   if (LOGIN.test(text)) return 'login_required';
   if (BLOCKED.test(text)) return 'blocked';

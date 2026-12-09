@@ -287,7 +287,10 @@ function buildSourceSchema(android: boolean) {
   return z
     .object({
       type: z.enum(android ? ['BROWSER', 'HTML', 'RSS', 'JSON', 'ANDROID'] : ['BROWSER', 'HTML', 'RSS', 'JSON']),
-      headers: z.record(z.string(), z.string()).optional(),
+      headers: z
+        .record(z.string(), z.string())
+        .describe('요청 머리(브라우저 없는 소스만). user-agent·accept·accept-language만 나간다. 공식 API 키는 값에 `{{key:API_이름}}`으로 적는다 — 실행 때 하이브 키 관리의 값으로 바뀌어 처음 주소와 같은 출처에만 나가고(그 머리는 이름 제한 없음), 키가 없으면 key_missing으로 끝난다. 키 값은 설정에 적지 않는다.')
+        .optional(),
       ...(android ? { android: androidSourceSchema.optional() } : {}),
     })
     .optional();

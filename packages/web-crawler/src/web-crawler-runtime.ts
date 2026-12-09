@@ -218,7 +218,7 @@ export async function executeWebCrawler({
   if ((resolvedConfig.source?.type ?? 'BROWSER') !== 'BROWSER') {
     if (extractor === 'engine') throw new Error('추출 엔진은 브라우저 소스에서만 쓸 수 있습니다');
     if (resolvedConfig.source?.type === 'ANDROID') return crawlAndroidSource({ config: resolvedConfig, ...(androidDriver === undefined ? {} : { driver: androidDriver }), ...(onNavigation === undefined ? {} : { onNavigation }) });
-    return crawlStaticSource({ config: resolvedConfig, ...(onNavigation === undefined ? {} : { onNavigation }) });
+    return crawlStaticSource({ config: resolvedConfig, ...(onNavigation === undefined ? {} : { onNavigation }), ...(loginKeys === undefined ? {} : { keys: loginKeys }) });
   }
 
   const resolvedOptions = {

@@ -76,11 +76,24 @@ const stringify = (value: unknown): string => {
   return String(value);
 };
 
+const HTML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/** 글자 값에 섞인 HTML 태그(`<b>`·`</b>`)를 걷고 흔한 엔티티를 푼다 — 검색 API가 강조 태그를 끼워 보내서다. 태그가 없으면 그대로다. */
+export function stripHtmlTags(text: string): string {
+  if (!/<\/?[a-zA-Z][^>]*>/.test(text)) return text;
+  return text
+    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/&(#\d+|[a-z]+);/gi, (m, e: string) => (e.startsWith('#') ? String.fromCodePoint(Number(e.slice(1))) : (HTML_ENTITIES[e.toLowerCase()] ?? m)));
+}
+
 /** 컬렉션 경로에 맞는 항목들. 경로가 배열 하나를 가리키면(`$.data.items`) 그 원소들이 항목이다. */
 export function selectJsonItems(root: unknown, path: string): unknown[] {
   const matches = evaluateJsonPath(root, path);
   return matches.length === 1 && Array.isArray(matches[0]) ? (matches[0] as unknown[]) : matches;
 }
+
+/** 글자 값만 태그를 걷는다 — 객체·배열을 JSON 글자로 낸 것은 건드리지 않는다. */
+const stripValueTags = (value: unknown): string => (typeof value === 'string' ? stripHtmlTags(value) : stringify(value));
 
 /** JSON 본문에서 컬렉션 하나를 뽑는다. 결과 모양은 HTML 추출과 같다(`ExtractionResult[][]`). */
 export function extractJsonCollection(
@@ -89,6 +102,6 @@ export function extractJsonCollection(
   converter: WebCrawlerConverter = new WebCrawlerConverterFactory(),
 ): ExtractionResult[][] {
   return selectJsonItems(root, collection.selector).map((item) =>
-    collection.extractionSpecs.map((spec) => createExtractionResult(spec, stringify(evaluateJsonPath(item, spec.selector)[0]), converter)),
+    collection.extractionSpecs.map((spec) => createExtractionResult(spec, stripValueTags(evaluateJsonPath(item, spec.selector)[0]), converter)),
   );
 }

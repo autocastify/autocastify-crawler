@@ -26,6 +26,23 @@ export type LoginCredentials =
 export interface LoginKeyProvider {
   credentials(keys: LoginKeyNames, context: { host: string; title: string }): Promise<LoginCredentials>;
   reportFailure(fingerprint: string): void | Promise<void>;
+  /**
+   * 요청 머리에 적은 `{{key:이름}}`의 값을 내준다(공식 API 키). 없으면 사람에게 청하고 `missing`을 돌려준다.
+   * 🔴 값은 요청 머리로만 나간다 — 로그·결과·오류에 싣지 않는다.
+   */
+  secrets?(names: string[], context: { host: string; title: string }): Promise<SecretValues>;
+}
+
+/** API 키 값을 꺼낸 결과다. */
+export type SecretValues = { status: 'ok'; values: Record<string, string> } | { status: 'missing'; missing: string[] };
+
+/** 요청 머리의 키가 없다. 🔴 값은 없고 이름만 있다. */
+export class ApiKeyMissingError extends Error {
+  override readonly name = 'ApiKeyMissingError';
+  readonly code = 'KEY_MISSING';
+  constructor(readonly missing: string[]) {
+    super(`key_missing: 키 관리에 키가 없다 — ${missing.join(', ')}`);
+  }
 }
 
 /** 로그인이 필요한데 키가 없다. 🔴 값은 없고 이름만 있다. */

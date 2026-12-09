@@ -72,6 +72,27 @@ export const CONFIG_EXAMPLES = [
       },
     ],
   },
+  {
+    // 공식 API(JSON) — 키는 값이 아니라 `{{key:이름}}`으로 적는다(키 관리에서 실행 때 바뀐다).
+    title: '쇼핑 검색 API',
+    url: 'https://openapi.example.com/v1/search/shop.json?query=${query}&sort=asc',
+    args: { query: '치약' },
+    timeout: 30000,
+    maxConcurrency: 1,
+    source: { type: 'JSON', headers: { 'X-Client-Id': '{{key:API_EXAMPLE_ID}}', 'X-Client-Secret': '{{key:API_EXAMPLE_SECRET}}' } },
+    collectionConfigs: [
+      {
+        selector: '$.items[*]',
+        contentType: 'CONTENT',
+        dataName: '상품',
+        dataKey: 'products',
+        extractionSpecs: [
+          { selector: 'title', contentType: 'TEXT', dataName: '이름', dataType: 'STRING', dataKey: 'name' },
+          { selector: 'lprice', contentType: 'TEXT', dataName: '가격', dataType: 'STRING', dataKey: 'price' },
+        ],
+      },
+    ],
+  },
 ];
 
 /** 계약 오류 꼴 — {ok:false, cause, message, hint}. */
@@ -103,7 +124,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
     { name: 'autocast-crawler', version: '1.0.0' },
     {
       instructions:
-        '웹수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: find_config로 맞는 설정을 찾고(없으면 config_schema로 꼴을 보고 try_collect로 시험한 뒤 save_config로 저장) → collect(휘발) 또는 collect_save(남김, retention_days) — 작업 id를 바로 돌려주고 끝나면 알림 → job_status로 상태(실패면 cause가 까닭 — blocked·captcha·login_required·structure_changed·timeout) → job_result로 행 수·앞 행·결과 파일 경로, 더 보려면 result_page. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 submit_extraction으로 돌려보낸다. 오류는 {ok:false,cause,message,hint}.',
+        '웹수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: find_config로 맞는 설정을 찾고(없으면 config_schema로 꼴을 보고 try_collect로 시험한 뒤 save_config로 저장) → collect(휘발) 또는 collect_save(남김, retention_days) — 작업 id를 바로 돌려주고 끝나면 알림 → job_status로 상태(실패면 cause가 까닭 — blocked·captcha·login_required·key_missing·structure_changed·timeout) → job_result로 행 수·앞 행·결과 파일 경로, 더 보려면 result_page. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 submit_extraction으로 돌려보낸다. 오류는 {ok:false,cause,message,hint}.',
     },
   );
 
