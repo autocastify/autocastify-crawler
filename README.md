@@ -1,6 +1,6 @@
 # autocastify-crawler
 
-autocastify와 하이브가 함께 쓰는 웹 수집기 공통 저장소다. 선택자로 웹 페이지의 표 데이터를 모으고, **혼자 설치·실행**되거나 하이브 앱으로 들어간다.
+autocastify와 하이브가 함께 쓰는 웹수집기 공통 저장소다. 선택자로 웹 페이지의 표 데이터를 모으고, **혼자 설치·실행**되거나 하이브 앱으로 들어간다.
 
 - 계획: autocastify 저장소 `docs/tasks/20261208-crawler-common-repo.md`(할일 #80222a31)
 

@@ -1,6 +1,6 @@
 {
   "id": "web-crawler",
-  "name": "autocastify 웹 수집기",
+  "name": "웹수집기",
   "description": "웹 페이지에서 선택자로 표 데이터를 모은다. 설정을 저장하고, 수집은 작업 id를 바로 돌려준 뒤 끝나면 알린다. 결과는 행 수·앞 몇 행·전체 파일 경로로 읽는다.",
   "contract": 1,
   "version": "1.0.0",
