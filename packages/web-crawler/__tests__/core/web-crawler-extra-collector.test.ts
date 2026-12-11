@@ -5,6 +5,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import pLimit from 'p-limit';
 import { UnsafeRedirectError } from '../../src/core/content-analysis/url-safety.js';
+import { DefaultWebCrawlerExtraCollector } from '../../src/core/web-crawler-extra-collector.class.js';
 import type {
   CollectionResult,
   CrawlerBrowser,
@@ -12,7 +13,18 @@ import type {
   ExtractionResult,
   RequiredWebCrawlerConfig,
 } from '../../src/index.js';
-import { DefaultWebCrawlerExtraCollector } from '../../src/core/web-crawler-extra-collector.class.js';
+
+// 🔴 URL 안전 검사가 실제 DNS를 부르면 `.example`(예약 도메인)은 풀리지 않아 UNSAFE_URL로 막힌다 — 시험 호스트의 이름 풀이를 시험 안에서 고정한다.
+// 가드는 그대로다: 사설·loopback 주소 리터럴은 풀이 없이 판정되고, 목은 시험 호스트가 아닌 이름에는 풀이 실패(ENOTFOUND)를 낸다.
+jest.mock('node:dns/promises', () => {
+  const mockLookup = async (hostname: string) => {
+    if (hostname.endsWith('.example') || hostname.endsWith('example.com')) {
+      return [{ address: '93.184.215.14', family: 4 }];
+    }
+    throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' });
+  };
+  return { lookup: mockLookup, default: { lookup: mockLookup } };
+});
 
 const browser = {} as CrawlerBrowser;
 const baseSpec = { title: 'test', url: 'https://portal.example', maxConcurrency: 1 };
