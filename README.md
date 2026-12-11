@@ -159,7 +159,9 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 ## 하이브 앱으로 설치
 
-`pnpm install && pnpm build`를 끝낸 뒤 `hivectl app install "$(pwd)"`. 하이브가 `HIVE_APP_DATA`·`HIVE_APP_PORT`·`HIVE_APP_API`·`HIVE_APP_TOKEN`을 주고 `scripts/hive-app.sh`가 `mcp --with-http`로 띄운다.
+- **릴리스 설치(일반 사용)**: `hivectl app install --from github:autocastify/autocastify-crawler[@태그]`. `v*` 태그를 push하면 `.github/workflows/release.yml`이 OS·아키텍처별 `web-crawler-<darwin|linux|windows>-<arm64|amd64>.zip`과 `.sha256`을 그 태그 릴리스에 올린다. 묶음은 서버를 한 파일(`server.mjs`)로 번들한 것이라 node만 있으면 돌고, Chrome은 담지 않는다(`hive-app.json`의 `requires: ["node","chrome"]`, 찾는 순서는 위 「설치·실행」).
+- **폴더 설치(개발 모드)**: `pnpm install && pnpm build`를 끝낸 뒤 `hivectl app install "$(pwd)"`. 하이브가 `HIVE_APP_DATA`·`HIVE_APP_PORT`·`HIVE_APP_API`·`HIVE_APP_TOKEN`을 주고 `scripts/hive-app.sh`가 `mcp --with-http`로 띄운다.
+- **묶음 만들기**: `pnpm pack:hive-app [--version 1.2.3]` — 빌드 뒤 `dist/release/`에 zip 6개와 `.sha256`이 나온다(`--skip-build`로 빌드 생략). 버전은 `--version` → `RELEASE_VERSION` → 태그 이름(`GITHUB_REF_NAME`, `v1.2.3`→`1.2.3`) → 루트 `hive-app.json` 순으로 정한다. 저장소의 `hive-app.json` 값은 바뀌지 않는다.
 
 ## 시험
 
