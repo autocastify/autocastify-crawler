@@ -38,7 +38,7 @@ async function loadList(){
   const box=$('list');box.replaceChildren(el('p','불러오는 중…','mut'));
   try{
     const {configs}=await j('ui/overview');
-    if(configs.length===0){box.replaceChildren(el('p','저장된 수집 설정이 없다. 설정은 웹 렌즈로 만들고 저장한다.','mut'));return}
+    if(configs.length===0){box.replaceChildren(el('p','저장된 수집 설정이 없다. 설정은 웹 렌즈로 만들고 저장한다. 고칠 때도 렌즈에서 틀린 자리를 짚어 세션에 보내면 세션이 선택자를 고친다.','mut'));return}
     const t=el('table');const h=el('tr');['이름','대상 주소','마지막 수집','행 수','마지막 실패 까닭'].forEach((x)=>h.append(el('th',x)));t.append(h);
     configs.forEach((c)=>{const tr=el('tr',undefined,'row');
       tr.append(el('td',c.title?c.name+' · '+c.title:c.name),el('td',c.url),el('td',when(c.lastRunAt)+(c.running?' (도는 중)':'')),el('td',c.rowCount===null?'-':c.rowCount),el('td',failureText(c.lastFailure),c.lastFailure?'err':'mut'));
@@ -66,7 +66,7 @@ async function openConfig(name){
     if(d.lastResult){const r=resultView(d.lastResult.summary);r.prepend(el('p',when(d.lastResult.finishedAt),'mut'));w.lastChild.replaceWith(r)}
     const btn=el('button','시험 수집');const out=el('div');
     btn.onclick=()=>tryCollect(name,btn,out);
-    w.append(el('h2','시험 수집'),el('p','저장된 설정으로 한 번 돌려 결과 앞 몇 행을 본다. 고칠 곳은 웹 렌즈에서 보정한다.','mut'),btn,' ',lensButton(name,c),out);
+    w.append(el('h2','시험 수집'),el('p','저장된 설정으로 한 번 돌려 결과 앞 몇 행을 본다. 틀린 곳은 「웹 렌즈로 보정」으로 렌즈를 열어 그 자리를 짚어 세션에 보내면, 세션이 선택자를 고쳐 시험하고 저장한다. 이 화면에서 선택자를 직접 고치지는 않는다.','mut'),btn,' ',lensButton(name,c),out);
     box.replaceChildren(w);
   }catch(e){box.replaceChildren(el('p','설정을 못 열었다: '+e.message,'err'))}
 }
