@@ -204,6 +204,22 @@ export class App {
   }
 
   /**
+   * 🔴 일회용 수집 — 저장하지 않은 설정 본문(`config`)으로 정식 수집을 한 번 돈다. 작업 경로·상한·결과 휘발은 {@link startSaved}와 같고 설정 저장소에는 아무것도 남기지 않는다.
+   * 상한이 걸리는 시험 수집({@link tryCrawl})과 다르다. 본문 검증은 시험·저장과 같다. 설정의 `saveResult`가 켜져 있어도 남기지 않는다(남기려면 저장해 `collect_save`).
+   */
+  startOneOff(input: { config: unknown; args?: Record<string, unknown>; query?: string; maxPages?: number }): JobView {
+    const args = { ...input.args, ...(input.query === undefined ? {} : { query: input.query }) };
+    return toView(
+      this.runner.submit({
+        config: this.parse(input.config),
+        args,
+        save: false,
+        ...(input.maxPages === undefined ? {} : { maxPages: input.maxPages }),
+      }),
+    );
+  }
+
+  /**
    * 🔴 저장 전 시험 수집(`crawl_try`) — 설정 본문으로 지금 돌려 결과를 바로 돌려준다. 아무것도 저장하지 않고 상한이 걸린다(첫 몇 쪽·50행·60초).
    * 저장된 설정으로 수집하는 {@link startSaved}와 다른 동작이다.
    * 🔴 수집 작업과 **같은 성공 판정**({@link judgeResults})을 태운다 — 0행·칸 전부 빔·값 꼴·`quality`를 어기면 {@link CrawlFailure}(`structure_changed`)다.

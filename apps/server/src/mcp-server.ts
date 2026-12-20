@@ -124,7 +124,7 @@ export function createCrawlerMcpServer(app: App): McpServer {
     { name: 'autocast-crawler', version: '1.0.0' },
     {
       instructions:
-        '웹수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: find_config로 맞는 설정을 찾고(없으면 config_schema로 꼴을 보고 try_collect로 시험한 뒤 save_config로 저장) → collect(휘발) 또는 collect_save(남김, retention_days) — 작업 id를 바로 돌려주고 끝나면 알림 → job_status로 상태(실패면 cause가 까닭 — blocked·captcha·login_required·key_missing·structure_changed·timeout) → job_result로 행 수·앞 행·결과 파일 경로, 더 보려면 result_page. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 submit_extraction으로 돌려보낸다. 오류는 {ok:false,cause,message,hint}.',
+        '웹수집기. 언제: 웹 페이지에서 표 형태 데이터를 모을 때. 흐름: find_config로 맞는 설정을 찾고(없으면 config_schema로 꼴을 보고 try_collect로 시험한 뒤 save_config로 저장) → collect(휘발; 저장 없이 한 번만 쓸 대상은 config 본문을 넘긴다) 또는 collect_save(남김, retention_days) — 작업 id를 바로 돌려주고 끝나면 알림 → job_status로 상태(실패면 cause가 까닭 — blocked·captcha·login_required·key_missing·structure_changed·timeout) → job_result로 행 수·앞 행·결과 파일 경로, 더 보려면 result_page. 사람 브라우저(로그인·캡차를 사람이 풀어 둔 페이지)에서는 extract_script로 스크립트를 받아 페이지에서 돌리고 그 JSON을 submit_extraction으로 돌려보낸다. 오류는 {ok:false,cause,message,hint}.',
     },
   );
 
@@ -248,12 +248,36 @@ export function createCrawlerMcpServer(app: App): McpServer {
     'collect',
     {
       annotations: { readOnlyHint: true, openWorldHint: true },
-      title: '저장된 설정으로 수집(휘발)',
+      title: '수집(휘발) — 저장된 설정 또는 일회용 설정 본문',
       description:
-        '저장된 설정(config_id)으로 수집한다. 🔴 결과를 남기지 않는다 — 메모리에 1시간만 두고 받은 파일은 수집이 끝나면 지운다(남기려면 collect_save). 60초를 넘길 수 있어 작업 id만 바로 돌려준다 — 끝·실패는 알림으로 오고 job_status·job_result로 읽는다. 실제로 외부 사이트에 접속한다.',
-      inputSchema: startSchema,
+        '저장된 설정(config_id) 또는 일회용 설정 본문(config) 중 하나만 주고 수집한다. 🔴 config 본문은 설정을 저장하지 않고 한 번 정식 수집한다(접속하는 곳의 선택자·매크로를 설정에 남기지 않고 쓸 때) — 시험(try_collect)과 달리 상한이 없고 작업 id·job_status·job_result·result_page를 그대로 쓴다. 둘 다/둘 다 없음은 입력 오류. 🔴 결과를 남기지 않는다 — 메모리에 1시간만 두고 받은 파일은 수집이 끝나면 지운다(남기려면 collect_save). 60초를 넘길 수 있어 작업 id만 바로 돌려준다 — 끝·실패는 알림으로 오고 job_status·job_result로 읽는다. 실제로 외부 사이트에 접속한다.',
+      inputSchema: {
+        ...startSchema,
+        config_id: z.string().optional().describe('저장된 설정 이름 — config와 둘 중 하나'),
+        config: z.record(z.string(), z.unknown()).optional().describe('일회용 설정 본문(저장하지 않는다) — config_id와 둘 중 하나, 꼴은 config_schema'),
+      },
     },
-    async (input) => start(input, false),
+    async (input) =>
+      contract(() => {
+        const hasId = input.config_id !== undefined;
+        const hasConfig = input.config !== undefined;
+        if (hasId === hasConfig) throw new InputError('config_id(저장된 설정)와 config(일회용 설정 본문) 중 하나만 준다');
+        if (hasConfig) {
+          const job = app.startOneOff({
+            config: input.config,
+            ...(input.args === undefined ? {} : { args: input.args }),
+            ...(input.max_pages === undefined ? {} : { maxPages: input.max_pages }),
+          });
+          return { job_id: job.id, state: job.state, saved: job.persisted, one_off: true };
+        }
+        const job = app.startSaved({
+          configName: input.config_id!,
+          save: false,
+          ...(input.args === undefined ? {} : { args: input.args }),
+          ...(input.max_pages === undefined ? {} : { maxPages: input.max_pages }),
+        });
+        return { job_id: job.id, state: job.state, saved: job.persisted };
+      }),
   );
 
   server.registerTool(
