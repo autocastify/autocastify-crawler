@@ -64,8 +64,23 @@ async function openConfig(name){
     w.append(el('h2','최근 결과'));
     w.append(d.lastResult?el('div'):el('p','아직 성공한 수집이 없다.','mut'));
     if(d.lastResult){const r=resultView(d.lastResult.summary);r.prepend(el('p',when(d.lastResult.finishedAt),'mut'));w.lastChild.replaceWith(r)}
-    w.append(el('h2','수집 PC'),el('p','Chrome이 도는 PC의 하이브 워커 id. 비우면 하이브 서버(메인 워커)의 Chrome으로 돈다. 설정·결과·받은 파일은 어느 PC든 하이브 서버에 남는다.','mut'));
-    const pc=el('input');pc.value=c.worker||'';pc.placeholder='비우면 메인 워커';const pcSave=el('button','저장');const pcMsg=el('span',undefined,'mut');
+    w.append(el('h2','수집 PC'),el('p','Chrome이 도는 PC(하이브 워커). 비우면 하이브 서버(메인 워커)의 Chrome으로 돈다. 설정·결과·받은 파일은 어느 PC든 하이브 서버에 남는다.','mut'));
+    let workers=null;try{workers=(await j('ui/workers')).workers}catch(e){workers=null}
+    const pc=workers?el('select'):el('input');
+    if(workers){
+      pc.append(new Option('메인 워커(비움)',''));
+      let known=false;
+      workers.filter((x)=>!x.main).forEach((x)=>{
+        const why=!x.connected?'끊김':(x.chromeKnown&&!x.hasChrome?'Chrome 없음':'');
+        const o=new Option(x.name+(why?' — '+why:''),x.id);o.disabled=why!=='';pc.append(o);
+        if(c.worker===x.id||c.worker===x.name)known=true;
+      });
+      // 저장된 값이 목록에 없으면(이름으로 저장됨·사라진 PC) 그대로 보이게 둔다.
+      if(c.worker&&!known){pc.append(new Option(c.worker+' (목록에 없음)',c.worker))}
+      const hit=[...pc.options].find((o)=>o.value===c.worker)||[...pc.options].find((o)=>o.text.split(' — ')[0]===c.worker);
+      pc.value=hit?hit.value:'';
+    }else{pc.value=c.worker||'';pc.placeholder='비우면 메인 워커'}
+    const pcSave=el('button','저장');const pcMsg=el('span',undefined,'mut');
     pcSave.onclick=async()=>{pcSave.disabled=true;try{await j('ui/configs/'+encodeURIComponent(name)+'/worker',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({worker:pc.value})});pcMsg.className='ok';pcMsg.textContent=' 저장했다';c.worker=pc.value.trim()||undefined}catch(e){pcMsg.className='err';pcMsg.textContent=' '+e.message}pcSave.disabled=false};
     w.append(pc,' ',pcSave,pcMsg);
     const btn=el('button','시험 수집');const out=el('div');

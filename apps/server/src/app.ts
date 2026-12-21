@@ -14,7 +14,7 @@ import { classifyFailure, FAILURE_HINTS, judgeResults, ShapeMismatchError } from
 import { ProfileSessions, type ProfileAct } from './profile-sessions.js';
 import type { BrowserLauncher } from '@autocast/browser';
 import { createHiveKeysTransport, HiveLoginKeys } from './hive-keys.js';
-import { createHiveChromeTransport, type HiveChromeTransport } from './hive-chrome.js';
+import { createHiveChromeTransport, type HiveChromeTransport, type HiveWorker } from './hive-chrome.js';
 import { createNotifier, type Notifier } from './notify.js';
 import { Store, type JobRecord } from './store.js';
 
@@ -142,6 +142,7 @@ export class App {
   readonly runner: JobRunner;
   readonly profiles: ProfileSessions;
   private readonly loginKeys: LoginKeyProvider;
+  private readonly chrome: HiveChromeTransport | undefined;
 
   constructor(options: AppOptions = {}) {
     const env = options.env ?? process.env;
@@ -150,6 +151,7 @@ export class App {
     this.store = new Store(join(this.dataDir, DATA_LAYOUT.db));
     this.loginKeys = options.loginKeys ?? new HiveLoginKeys(this.dataDir, createHiveKeysTransport(env, options.log));
     const chrome = options.chrome ?? createHiveChromeTransport(env, options.log);
+    this.chrome = chrome;
     this.runner = new JobRunner({
       store: this.store,
       dataDir: this.dataDir,
@@ -415,6 +417,16 @@ export class App {
         running: jobs.some((j) => j.state === 'queued' || j.state === 'running'),
       };
     });
+  }
+
+  /** 「수집 PC」 선택칸의 재료. 하이브가 없거나 옛 하이브라 목록을 못 받으면 undefined — 화면이 입력칸으로 물러난다. */
+  async listWorkers(): Promise<HiveWorker[] | undefined> {
+    if (this.chrome?.listWorkers === undefined) return undefined;
+    try {
+      return await this.chrome.listWorkers();
+    } catch {
+      return undefined;
+    }
   }
 
   /** 저장된 설정이 Chrome을 띄울 PC(하이브 워커 id)를 바꾼다. 빈 값이면 지워 메인으로 돌린다. 선택자 등 나머지는 건드리지 않는다. */

@@ -15,8 +15,21 @@ export interface BorrowedChrome {
   profileMode?: string;
 }
 
+/** 하이브 앱 API `workers.list`의 한 줄이다 — Chrome을 빌릴 수 있는 PC. */
+export interface HiveWorker {
+  id: string;
+  name: string;
+  main: boolean;
+  connected: boolean;
+  hasChrome: boolean;
+  /** false면 Chrome 유무를 재지 않은 것(서브 워커) — 띄워 봐야 안다. */
+  chromeKnown: boolean;
+}
+
 /** Chrome 빌리기·돌려주기를 하는 쪽이다. 시험이 바꿔 끼운다. */
 export interface HiveChromeTransport {
+  /** 빌릴 수 있는 PC 목록(메인 먼저). 옛 하이브라 못 받으면 던진다 — 부르는 쪽이 입력칸으로 물러난다. */
+  listWorkers?(): Promise<HiveWorker[]>;
   /** `worker`가 비면 하이브가 메인 PC로 정한다. 못 빌리면 하이브가 준 까닭 그대로 던진다(워커 끊김·Chrome 없음). */
   borrow(worker: string | undefined): Promise<BorrowedChrome>;
   /** 빌린 Chrome을 돌려준다. 실패해도 던지지 않는다(앱이 서 있지 않으면 하이브가 어차피 닫는다). */
@@ -50,6 +63,15 @@ export function createHiveChromeTransport(env: NodeJS.ProcessEnv = process.env, 
     return parsed;
   };
   return {
+    async listWorkers() {
+      const body = await post('/v1/workers.list', {}, 10_000);
+      if (!Array.isArray(body.workers)) throw new Error('하이브가 워커 목록을 주지 않았다');
+      return (body.workers as Record<string, unknown>[]).flatMap((w) =>
+        typeof w.id === 'string' && typeof w.name === 'string'
+          ? [{ id: w.id, name: w.name, main: w.main === true, connected: w.connected === true, hasChrome: w.has_chrome === true, chromeKnown: w.chrome_known === true }]
+          : [],
+      );
+    },
     async borrow(worker) {
       // Chrome을 띄우는 시간(서브 워커는 원격 기동)이 들어 있어 키 읽기보다 넉넉하다.
       const body = await post('/v1/chrome.borrow', { ...(worker === undefined ? {} : { worker }), headless: true }, 60_000);

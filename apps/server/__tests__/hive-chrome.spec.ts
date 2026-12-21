@@ -93,6 +93,10 @@ describe('createHiveChromeTransport', () => {
         const body = JSON.parse(raw || '{}') as Record<string, unknown>;
         seen.push({ path: req.url ?? '', auth: req.headers.authorization, body });
         res.setHeader('content-type', 'application/json');
+        if (req.url === '/v1/workers.list') {
+          res.end(JSON.stringify({ ok: true, workers: [{ id: '', name: 'main', main: true, connected: true, has_chrome: true, chrome_known: true }, { id: 'w2', name: 'sub', main: false, connected: false, has_chrome: false, chrome_known: false }, { bad: 1 }] }));
+          return;
+        }
         if (req.url === '/v1/chrome.borrow' && body.worker === 'gone') {
           res.statusCode = 400;
           res.end(JSON.stringify({ ok: false, error: '워커 gone 끊김' }));
@@ -122,5 +126,24 @@ describe('createHiveChromeTransport', () => {
   it('하이브가 거절하면 그 까닭을 오류로 낸다', async () => {
     const transport = createHiveChromeTransport({ HIVE_APP_API: api })!;
     await expect(transport.borrow('gone')).rejects.toThrow('워커 gone 끊김');
+  });
+
+  it('workers.list를 읽어 목록으로 준다(모양이 틀린 줄은 버린다)', async () => {
+    const transport = createHiveChromeTransport({ HIVE_APP_API: api })!;
+    expect(await transport.listWorkers!()).toEqual([
+      { id: '', name: 'main', main: true, connected: true, hasChrome: true, chromeKnown: true },
+      { id: 'w2', name: 'sub', main: false, connected: false, hasChrome: false, chromeKnown: false },
+    ]);
+  });
+
+  it('옛 하이브(404)면 목록을 못 받아 던진다 — App이 undefined로 물러난다', async () => {
+    const old = createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end('not found');
+    });
+    await new Promise<void>((resolve) => old.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(old.address() as AddressInfo).port}`;
+    await expect(createHiveChromeTransport({ HIVE_APP_API: url })!.listWorkers!()).rejects.toThrow('404');
+    old.close();
   });
 });

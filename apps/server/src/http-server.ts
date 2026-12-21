@@ -122,6 +122,7 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
       return void res.end(UI_PAGE);
     }
     if (path === '/ui/overview' && method === 'GET') return send(res, 200, { configs: app.uiOverview() });
+    if (path === '/ui/workers' && method === 'GET') return send(res, 200, { workers: (await app.listWorkers()) ?? null });
     const uiConfig = /^\/ui\/configs\/([^/]+)$/.exec(path);
     const uiWorker = /^\/ui\/configs\/([^/]+)\/worker$/.exec(path);
     if (uiWorker && method === 'POST') {
