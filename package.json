@@ -5,11 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 run build",
-    "start": "pnpm --filter @autocast/crawler-server start",
     "typecheck": "pnpm -r run typecheck",
     "lint": "pnpm -r run lint",
-    "test": "pnpm -r run test",
-    "pack:hive-app": "node scripts/pack-hive-app.mjs"
+    "test": "pnpm -r run test"
   },
   "engines": {
     "node": ">=22",
@@ -33,7 +31,6 @@
     "@eslint/js": "9.39.5",
     "@types/jest": "30.0.0",
     "@types/node": "22.19.19",
-    "esbuild": "0.25.12",
     "eslint": "9.39.5",
     "get-tsconfig": "4.13.0",
     "globals": "15.15.0",
@@ -43,5 +40,6 @@
     "tsc-alias": "1.8.16",
     "typescript": "5.9.3",
     "typescript-eslint": "8.63.0"
-  }
+  },
+  "version": "1.1.0"
 }

@@ -216,7 +216,7 @@ describe('fetchSourceText', () => {
   });
 });
 
-describe('crawlStaticSource 하이브 키 머리', () => {
+describe('crawlStaticSource 키 머리', () => {
   const SECRET = 'sekret-value-9981';
   const BODY = JSON.stringify({ items: [{ title: '<b>유시몰</b> 치약 &amp; 칫솔', lprice: '1200' }] });
   const config = (headers: Record<string, string>, url = 'https://example.com/v1/shop.json'): WebCrawlerConfig => ({
@@ -269,7 +269,7 @@ describe('crawlStaticSource 하이브 키 머리', () => {
     expect((error as ApiKeyMissingError).missing).toEqual(['API_SECRET']);
     expect((error as Error).message).not.toContain('id-1');
     expect(fetchImpl).not.toHaveBeenCalled();
-    // 공급자가 없어도(하이브 밖) 같은 실패다.
+    // 공급자가 없어도(키를 주는 쪽 없음) 같은 실패다.
     await expect(crawlStaticSource({ config: config({ a: '{{key:API_ID}}' }), fetchImpl: fetchImpl as unknown as typeof fetch })).rejects.toBeInstanceOf(ApiKeyMissingError);
   });
 

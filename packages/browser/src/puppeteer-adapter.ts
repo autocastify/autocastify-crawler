@@ -545,7 +545,7 @@ export type RemoteEndpoint = string | (() => Promise<string>);
 /**
  * 이미 떠 있는 Chrome의 DevTools 주소(ws)에 붙는 launcher다(`puppeteer.connect`). 닫을 때는 `disconnect`만 한다.
  *
- * 🔴 **Chrome을 띄우고 끄는 것은 이 launcher의 몫이 아니다**(하이브가 워커 PC에 띄워 빌려 준다). 그래서 `userDataDir`·`executablePath`·
+ * 🔴 **Chrome을 띄우고 끄는 것은 이 launcher의 몫이 아니다**(호출자가 다른 PC에 띄워 빌려 준다). 그래서 `userDataDir`·`executablePath`·
  * `headless`·`args` 같은 기동 옵션은 쓰지 않는다 — 그 PC의 경로라 이쪽 프로세스가 만들 수 없다. 페이지 쪽 옵션(`useStealth`·
  * `blockThirdParty`·`extraBlockHosts`·`blockPopups`)만 따른다.
  */

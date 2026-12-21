@@ -70,7 +70,7 @@ export interface CrawlStaticSourceOptions {
   config: WebCrawlerConfig;
   onNavigation?: NavigationObserver;
   fetchImpl?: typeof fetch;
-  /** 요청 머리의 `{{key:이름}}` 값을 내주는 쪽(웹수집기 앱은 하이브 키 관리). */
+  /** 요청 머리의 `{{key:이름}}` 값을 내주는 쪽(쓰는 앱이 자기 키 저장소로 꽂는다). */
   keys?: LoginKeyProvider;
 }
 

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { resolveChromePath } from '../src/chrome-path.js';
 import { RemoteBrowserLauncher } from '../src/puppeteer-adapter.js';
 
-/** `--remote-debugging-port`로 Chrome을 따로 띄우고 DevTools ws 주소를 읽는다 — 하이브가 워커 PC에 띄워 빌려 주는 Chrome과 같은 모양이다. */
+/** `--remote-debugging-port`로 Chrome을 따로 띄우고 DevTools ws 주소를 읽는다 — 호출자가 다른 PC PC에 띄워 빌려 주는 Chrome과 같은 모양이다. */
 function startChrome(): Promise<{ child: ChildProcess; wsUrl: string; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'remote-launcher-'));
   const child = spawn(resolveChromePath(), ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });

@@ -73,7 +73,7 @@ describe('fetchJson 호출자 헤더', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     setOutboundGate(undefined);
-    delete process.env.HIVE_SESSION_ID;
+    delete process.env.AUTOCAST_CALLER_ID;
     delete process.env.AUTOCAST_ACTOR;
     delete process.env.AUTOCAST_ACTOR_SIG;
     delete process.env.AUTOCAST_REQUEST_ID;
@@ -82,9 +82,9 @@ describe('fetchJson 호출자 헤더', () => {
   it('x-autocastify-caller를 세션 id → cli 순으로 붙인다', async () => {
     const mock = jest.fn().mockImplementation(async () => new Response('{}', { status: 200 }));
     globalThis.fetch = mock as unknown as typeof fetch;
-    delete process.env.HIVE_SESSION_ID;
+    delete process.env.AUTOCAST_CALLER_ID;
     await fetchJson('http://127.0.0.1:1/a');
-    process.env.HIVE_SESSION_ID = 'sess-1';
+    process.env.AUTOCAST_CALLER_ID = 'sess-1';
     await fetchJson('http://127.0.0.1:1/b');
     expect(mock.mock.calls[0][1].headers['x-autocastify-caller']).toBe('cli');
     expect(mock.mock.calls[1][1].headers['x-autocastify-caller']).toBe('sess-1');
@@ -93,7 +93,7 @@ describe('fetchJson 호출자 헤더', () => {
   it('runWithCaller 안의 호출은 환경변수보다 그 값을 호출자로 보낸다', async () => {
     const mock = jest.fn().mockImplementation(async () => new Response('{}', { status: 200 }));
     globalThis.fetch = mock as unknown as typeof fetch;
-    process.env.HIVE_SESSION_ID = 'env-sess';
+    process.env.AUTOCAST_CALLER_ID = 'env-sess';
     await runWithCaller('req-sess', () => fetchJson('http://127.0.0.1:1/a'));
     await runWithCaller(undefined, () => fetchJson('http://127.0.0.1:1/b'));
     expect(mock.mock.calls[0][1].headers['x-autocastify-caller']).toBe('req-sess');

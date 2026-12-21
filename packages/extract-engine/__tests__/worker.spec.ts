@@ -11,7 +11,7 @@ import type { PageSnapshot } from '../src/engine/snapshot.js';
 import { MAX_ATTEMPTS, openTask, recordAttempt } from '../src/queue/reanalysis-task.js';
 import { loadTask, saveTask } from '../src/store/queue-store.js';
 import { writeFile } from 'node:fs/promises';
-import type { SessionDriver, SessionPhase } from '../src/worker/hive-worker.js';
+import type { SessionDriver, SessionPhase } from '../src/worker/session-driver.js';
 import { buildBriefing } from '../src/worker/briefing.js';
 import { runWorkerCommand } from '../src/cli/worker-commands.js';
 
@@ -267,7 +267,7 @@ describe('runWorkerCommand', () => {
     expect((await loadTask(root, 'sample'))?.status).toBe('RESOLVED');
   });
 
-  it('권한 다이얼로그에 걸리면 그 사실을 남기고 끝낸다 — 하이브에 원격 승인 경로가 없다', async () => {
+  it('권한 다이얼로그에 걸리면 그 사실을 남기고 끝낸다 — 워커는 권한 확인에 답할 수 없다', async () => {
     await saveTask(root, task());
 
     await runWorkerCommand('run', [], context(stubDriver([], 'BLOCKED')), stdout);

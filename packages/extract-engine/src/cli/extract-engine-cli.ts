@@ -41,6 +41,8 @@ export interface ExtractEngineCliDependencies {
   stderr?: NodeJS.WritableStream;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  /** `worker run`이 세션을 다루는 통로. 없으면 `--dry-run`만 된다. */
+  driver?: import('../worker/session-driver.js').SessionDriver;
 }
 
 const PAGE_TYPES: readonly string[] = ['LIST', 'ARTICLE', 'MACRO_REQUIRED', 'FAILURE_CASE'];
@@ -660,6 +662,7 @@ export async function runExtractEngineCli(
         entries,
         snapshots: await loadSnapshots(root, entries.map((entry) => entry.id)),
         now,
+        ...(deps.driver === undefined ? {} : { driver: deps.driver }),
       }, stdout);
     }
 

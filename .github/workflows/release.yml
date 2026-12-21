@@ -1,6 +1,6 @@
 name: release
 
-# v* 태그를 push하면 설치·빌드·테스트 뒤 하이브 앱 묶음(zip + .sha256)을 그 태그 릴리스에 올린다.
+# v* 태그를 push하면 설치·빌드·검사 뒤 패키지 빌드본(npm tarball + .sha256)을 그 태그 릴리스에 올린다.
 on:
   push:
     tags: ['v*']
@@ -24,11 +24,14 @@ jobs:
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm test
-      - name: 하이브 앱 묶음 만들기
-        run: pnpm pack:hive-app --skip-build
+      - name: 패키지 묶기
+        run: |
+          mkdir -p release
+          pnpm -r exec pnpm pack --pack-destination "$GITHUB_WORKSPACE/release"
+          (cd release && for f in *.tgz; do sha256sum "$f" > "$f.sha256"; done)
       - name: 릴리스에 올리기
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/release/*.zip dist/release/*.sha256 --clobber
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber

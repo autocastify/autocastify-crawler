@@ -289,7 +289,7 @@ function buildSourceSchema(android: boolean) {
       type: z.enum(android ? ['BROWSER', 'HTML', 'RSS', 'JSON', 'ANDROID'] : ['BROWSER', 'HTML', 'RSS', 'JSON']),
       headers: z
         .record(z.string(), z.string())
-        .describe('요청 머리(브라우저 없는 소스만). user-agent·accept·accept-language만 나간다. 공식 API 키는 값에 `{{key:API_이름}}`으로 적는다 — 실행 때 하이브 키 관리의 값으로 바뀌어 처음 주소와 같은 출처에만 나가고(그 머리는 이름 제한 없음), 키가 없으면 key_missing으로 끝난다. 키 값은 설정에 적지 않는다.')
+        .describe('요청 머리(브라우저 없는 소스만). user-agent·accept·accept-language만 나간다. 공식 API 키는 값에 `{{key:API_이름}}`으로 적는다 — 실행 때 앱의 키 저장소 값으로 바뀌어 처음 주소와 같은 출처에만 나가고(그 머리는 이름 제한 없음), 키가 없으면 key_missing으로 끝난다. 키 값은 설정에 적지 않는다.')
         .optional(),
       ...(android ? { android: androidSourceSchema.optional() } : {}),
     })
@@ -323,8 +323,8 @@ export function createWebCrawlerConfigRequestSchema({ android = true, ai = true 
       .boolean()
       .optional()
       .describe('값 꼴 검사와 「한 칸이 모든 행에서 빔」 검사(기본 true). 늘 비는 선택 칸(할인가·부제 등)이 있으면 false로 끄거나 quality.requiredFields로 꼭 있어야 할 칸만 지정한다. 0행 검사는 끌 수 없다.'),
-    /** 수집의 Chrome을 띄울 PC(하이브 워커 id). 생략하면 메인. */
-    worker: z.string().min(1).max(128).optional().describe('수집의 Chrome을 띄울 PC(하이브 워커 id). 생략하면 앱이 도는 메인 PC. 설정·결과·받은 파일은 이 PC와 무관하게 앱 데이터 폴더에 남는다.'),
+    /** 수집의 Chrome을 띄울 PC(Chrome을 빌려 주는 쪽의 PC id). 생략하면 메인. */
+    worker: z.string().min(1).max(128).optional().describe('수집의 Chrome을 띄울 PC(Chrome을 빌려 주는 쪽의 PC id). 생략하면 앱이 도는 메인 PC. 설정·결과·받은 파일은 이 PC와 무관하게 앱 데이터 폴더에 남는다.'),
     /** 사람 브라우저 길 표시. */
     humanBrowser: z.boolean().optional(),
     ...(ai

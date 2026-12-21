@@ -17,7 +17,7 @@ export interface FetchSourceOptions {
   url: string;
   headers?: Record<string, string>;
   /**
-   * 하이브 키로 채운 요청 머리 — ALLOWED_HEADERS에 막히지 않는다(host·content-length 같은 연결 머리는 그래도 버린다).
+   * 키 공급자가 채운 요청 머리 — ALLOWED_HEADERS에 막히지 않는다(host·content-length 같은 연결 머리는 그래도 버린다).
    * 🔴 처음 주소와 같은 출처에만 보낸다 — 리다이렉트로 다른 출처에 닿으면 뺀다.
    */
   secretHeaders?: Record<string, string>;

@@ -20,7 +20,7 @@ export type LoginCredentials =
   | { status: 'rejected' };
 
 /**
- * 로그인 키를 내주는 쪽이다 — 크롤러 코어는 키가 어디서 오는지 모른다(웹수집기 앱은 하이브 키 관리).
+ * 로그인 키를 내주는 쪽이다 — 크롤러 코어는 키가 어디서 오는지 모른다(쓰는 앱이 자기 키 저장소로 꽂는다).
  * 🔴 `fingerprint`는 값을 되돌릴 수 없는 표식이다. 실패를 알릴 때 이것만 돌려준다.
  */
 export interface LoginKeyProvider {

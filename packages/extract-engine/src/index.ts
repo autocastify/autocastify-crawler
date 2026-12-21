@@ -138,8 +138,7 @@ export type { BriefingInput } from './worker/briefing.js';
 export { buildBriefing } from './worker/briefing.js';
 export type { ContainerRow, RowGroupRow, StructureDigest } from './worker/structure-digest.js';
 export { digestSnapshot, renderStructureDigest } from './worker/structure-digest.js';
-export type { SessionDriver, SessionPhase } from './worker/hive-worker.js';
-export { hiveDriver } from './worker/hive-worker.js';
+export type { SessionDriver, SessionPhase } from './worker/session-driver.js';
 export type { WorkerCommandContext } from './cli/worker-commands.js';
 export { WorkerCommandError, runWorkerCommand } from './cli/worker-commands.js';
 export type {

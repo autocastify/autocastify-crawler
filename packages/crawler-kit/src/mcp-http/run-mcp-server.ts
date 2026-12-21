@@ -28,7 +28,7 @@ export interface McpHttpHandle {
 }
 
 /** HTTP 모드에서 호출자 세션 id를 받는 요청 헤더다. */
-export const MCP_CALLER_HEADER = 'x-hive-session-id';
+export const MCP_CALLER_HEADER = 'x-caller-id';
 
 /** HTTP 모드의 MCP 끝점 경로다. */
 export const MCP_HTTP_PATH = '/mcp';

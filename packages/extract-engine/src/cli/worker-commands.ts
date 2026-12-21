@@ -14,8 +14,7 @@ import { MAX_ATTEMPTS, escalateToHuman, recordAttempt, workableTasks } from '../
 import { findPlan, savePlan } from '../store/plan-store.js';
 import { loadQueue, loadTask, saveTask } from '../store/queue-store.js';
 import { buildBriefing } from '../worker/briefing.js';
-import type { SessionDriver, SessionPhase } from '../worker/hive-worker.js';
-import { hiveDriver } from '../worker/hive-worker.js';
+import type { SessionDriver, SessionPhase } from '../worker/session-driver.js';
 
 /** 워커 명령이 쓰는 사용자 입력 오류. */
 export class WorkerCommandError extends Error {}
@@ -30,7 +29,7 @@ const IDLE_TURNS_BEFORE_GIVING_UP = 3;
 /**
  * 세션에 줄 권한 모드.
  *
- * 🔴 `bypassPermissions`는 claude가 **기동 직후 수락 화면을 띄워** 하이브 부트스트랩이 실패한다
+ * 🔴 `bypassPermissions`는 claude가 **기동 직후 수락 화면을 띄워** 세션 기동이 실패한다
  * (2026-09-05 실측). 에이전트가 파일만 쓰면 되도록 설계했으므로 `acceptEdits`로 충분하다.
  */
 const DEFAULT_PERMISSION_MODE = 'acceptEdits';
@@ -43,9 +42,16 @@ export interface WorkerCommandContext {
   readonly entries: readonly CorpusEntry[];
   readonly snapshots: ReadonlyMap<string, PageSnapshot>;
   readonly now: () => Date;
-  /** 세션 통로. 테스트가 대체한다. */
+  /** 세션 통로. 쓰는 쪽이 꽂는다. */
   readonly driver?: SessionDriver;
   readonly sleep?: (ms: number) => Promise<void>;
+}
+
+function requireDriver(context: WorkerCommandContext): SessionDriver {
+  if (context.driver === undefined) {
+    throw new WorkerCommandError('세션 드라이버가 없다 — 세션을 띄우는 쪽이 SessionDriver를 주입해야 한다(--dry-run은 필요 없다).');
+  }
+  return context.driver;
 }
 
 /**
@@ -165,7 +171,7 @@ async function workOne(
   options: { readonly timeoutMs: number; readonly permissionMode: string },
   stdout: NodeJS.WritableStream,
 ): Promise<void> {
-  const driver = context.driver ?? hiveDriver;
+  const driver = requireDriver(context);
   const workdir = await prepareWorkdir(context, task, entry, snapshot);
   const label = `extract-worker-${entry.id}-${context.now().getTime()}`;
 
@@ -192,7 +198,7 @@ async function workOne(
       if (turn.candidate === undefined) {
         outcome =
           turn.phase === 'BLOCKED'
-            ? // 🔴 하이브에 원격 승인 경로가 없다. 사람이 그 pane에 직접 답해야 하므로 끝낸다.
+            ? // 🔴 워커는 권한 확인에 답할 수 없다. 사람이 직접 답해야 하므로 끝낸다.
               '권한 다이얼로그에서 막혔다 — 세션이 셸을 쓰려 했다'
             : turn.phase === 'RUNNING'
               ? `제한 시간(${Math.round(options.timeoutMs / 1000)}초) 안에 후보가 나오지 않았다`

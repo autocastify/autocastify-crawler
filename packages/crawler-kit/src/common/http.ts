@@ -25,10 +25,10 @@ export function runWithCaller<T>(caller: string | undefined, fn: () => T): T {
   return caller ? callerStore.run(caller, fn) : fn();
 }
 
-/** 호출자 헤더 값을 정한다 — {@link runWithCaller} 값, 없으면 세션 id 환경변수(`HIVE_SESSION_ID`), 없으면 프로세스 종류(`AUTOCAST_CALLER_KIND`, 기본 `cli`). */
+/** 호출자 헤더 값을 정한다 — {@link runWithCaller} 값, 없으면 호출자 id 환경변수(`AUTOCAST_CALLER_ID`), 없으면 프로세스 종류(`AUTOCAST_CALLER_KIND`, 기본 `cli`). */
 function callerValue(): string {
   const env = typeof process === 'undefined' ? {} : process.env;
-  return callerStore.getStore() || env.HIVE_SESSION_ID?.trim() || env.AUTOCAST_CALLER_KIND?.trim() || 'cli';
+  return callerStore.getStore() || env.AUTOCAST_CALLER_ID?.trim() || env.AUTOCAST_CALLER_KIND?.trim() || 'cli';
 }
 
 /**

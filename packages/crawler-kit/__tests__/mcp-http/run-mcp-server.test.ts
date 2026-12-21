@@ -35,7 +35,7 @@ describe('runMcpServer HTTP 모드', () => {
 
   it('요청마다 도구를 부르고, 호출자 헤더를 요청 값으로 바꾸며, 치환 안 된 리터럴은 무시한다', async () => {
     setOutboundGate(new OutboundGate({ isInternal: () => true }));
-    delete process.env.HIVE_SESSION_ID;
+    delete process.env.AUTOCAST_CALLER_ID;
     const seen: string[] = [];
     globalThis.fetch = (async (url: string | URL, init: RequestInit & { headers: Record<string, string> }) => {
       if (!String(url).startsWith('http://127.0.0.1:1/')) return originalFetch(url, init);
@@ -53,9 +53,9 @@ describe('runMcpServer HTTP 모드', () => {
     const port = await freePort();
     await start(create, { env: { AUTOCAST_MCP_HTTP_PORT: String(port) } as NodeJS.ProcessEnv, log: () => undefined });
 
-    for (const header of ['sess-a', '${HIVE_SESSION_ID}']) {
+    for (const header of ['sess-a', '${AUTOCAST_CALLER_ID}']) {
       const client = new Client({ name: 'c', version: '1' });
-      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { 'x-hive-session-id': header } } }));
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { 'x-caller-id': header } } }));
       expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ping']);
       const result = await client.callTool({ name: 'ping', arguments: {} });
       expect(result.content).toEqual([{ type: 'text', text: 'pong' }]);
