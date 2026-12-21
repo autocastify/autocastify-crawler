@@ -48,6 +48,16 @@ describe('수집 설정의 worker — 어느 PC의 Chrome으로 돌지', () => {
     return app.getJob(job.id)!;
   };
 
+  it('화면에서 PC만 바꾸고 지우며, 선택자 등 나머지는 그대로다', () => {
+    app = new App({ dataDir: dir, env: {}, notify: async () => undefined, log: () => undefined });
+    app.saveConfig('a', config());
+    app.setConfigWorker('a', ' w-sub ');
+    expect(app.getConfigBody('a')).toMatchObject({ worker: 'w-sub', url: 'http://x/', title: '시험' });
+    app.setConfigWorker('a', '');
+    expect(app.getConfigBody('a')).not.toHaveProperty('worker');
+    expect(() => app!.setConfigWorker('없음', 'w')).toThrow('저장된 설정이 없다');
+  });
+
   it('worker를 안 주면 지금 길 그대로다 — 프로필 폴더를 넘기고 launcher는 안 바꾼다', async () => {
     const seen: { options: BrowserOptions; launcher: unknown }[] = [];
     await run(config({ browserOptions: { userDataDir: 'p1' } }), async (o) => {

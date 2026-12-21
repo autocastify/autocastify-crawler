@@ -64,6 +64,10 @@ async function openConfig(name){
     w.append(el('h2','최근 결과'));
     w.append(d.lastResult?el('div'):el('p','아직 성공한 수집이 없다.','mut'));
     if(d.lastResult){const r=resultView(d.lastResult.summary);r.prepend(el('p',when(d.lastResult.finishedAt),'mut'));w.lastChild.replaceWith(r)}
+    w.append(el('h2','수집 PC'),el('p','Chrome이 도는 PC의 하이브 워커 id. 비우면 하이브 서버(메인 워커)의 Chrome으로 돈다. 설정·결과·받은 파일은 어느 PC든 하이브 서버에 남는다.','mut'));
+    const pc=el('input');pc.value=c.worker||'';pc.placeholder='비우면 메인 워커';const pcSave=el('button','저장');const pcMsg=el('span',undefined,'mut');
+    pcSave.onclick=async()=>{pcSave.disabled=true;try{await j('ui/configs/'+encodeURIComponent(name)+'/worker',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({worker:pc.value})});pcMsg.className='ok';pcMsg.textContent=' 저장했다';c.worker=pc.value.trim()||undefined}catch(e){pcMsg.className='err';pcMsg.textContent=' '+e.message}pcSave.disabled=false};
+    w.append(pc,' ',pcSave,pcMsg);
     const btn=el('button','시험 수집');const out=el('div');
     btn.onclick=()=>tryCollect(name,btn,out);
     w.append(el('h2','시험 수집'),el('p','저장된 설정으로 한 번 돌려 결과 앞 몇 행을 본다. 틀린 곳은 「웹 렌즈로 보정」으로 렌즈를 열어 그 자리를 짚어 세션에 보내면, 세션이 선택자를 고쳐 시험하고 저장한다. 이 화면에서 선택자를 직접 고치지는 않는다.','mut'),btn,' ',lensButton(name,c),out);

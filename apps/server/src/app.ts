@@ -417,6 +417,14 @@ export class App {
     });
   }
 
+  /** 저장된 설정이 Chrome을 띄울 PC(하이브 워커 id)를 바꾼다. 빈 값이면 지워 메인으로 돌린다. 선택자 등 나머지는 건드리지 않는다. */
+  setConfigWorker(name: string, worker: string | null): void {
+    const rest = { ...(this.getConfigBody(name) as Record<string, unknown>) };
+    delete rest.worker;
+    const trimmed = worker?.trim() ?? '';
+    this.saveConfig(name, trimmed === '' ? rest : { ...rest, worker: trimmed });
+  }
+
   /** 화면의 설정 하나 — 설정 본문과 최근 성공 결과의 앞 몇 행. */
   uiDetail(name: string): { name: string; config: unknown; lastResult: { jobId: string; finishedAt: string | null; summary: JobSummary } | null } {
     const config = this.getConfigBody(name);

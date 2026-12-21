@@ -123,6 +123,13 @@ async function handle(app: App, port: () => number, req: IncomingMessage, res: S
     }
     if (path === '/ui/overview' && method === 'GET') return send(res, 200, { configs: app.uiOverview() });
     const uiConfig = /^\/ui\/configs\/([^/]+)$/.exec(path);
+    const uiWorker = /^\/ui\/configs\/([^/]+)\/worker$/.exec(path);
+    if (uiWorker && method === 'POST') {
+      const body = (await readBody(req)) as { worker?: unknown };
+      if (body.worker !== null && body.worker !== undefined && typeof body.worker !== 'string') throw new InputError('worker는 글이어야 한다');
+      app.setConfigWorker(decodeURIComponent(uiWorker[1]), (body.worker as string | null | undefined) ?? null);
+      return send(res, 200, { ok: true });
+    }
     if (uiConfig && method === 'GET') return send(res, 200, app.uiDetail(decodeURIComponent(uiConfig[1])));
   }
   if (path === '/v1/configs' && method === 'GET') return send(res, 200, { configs: app.store.listConfigs() });

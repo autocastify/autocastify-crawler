@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "run": { "command": "scripts/hive-app.sh" },
   "keys": ["LOGIN_*", "API_*"],
-  "permissions": ["notify", "keys.read", "keys.request"],
+  "permissions": ["notify", "keys.read", "keys.request", "chrome"],
   "ui": { "path": "/" },
   "actions_write": ["save_config", "collect_save", "profile_open", "profile_act", "profile_close"]
 }
