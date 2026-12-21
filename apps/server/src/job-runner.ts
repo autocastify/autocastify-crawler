@@ -23,6 +23,7 @@ import {
 import { DATA_LAYOUT, resolveProfileDir } from './data-dir.js';
 import { classifyFailure, judgeResults, ShapeMismatchError, type FailureKind } from './failure.js';
 import { downloadFiles, downloadKeys, type DownloadedFile, type ProfileCookie } from './file-download.js';
+import { HiveChromeLauncher, type HiveChromeTransport } from './hive-chrome.js';
 import type { Notifier } from './notify.js';
 import type { JobRecord, Store } from './store.js';
 
@@ -89,9 +90,10 @@ export type CrawlExecutor = (options: { config: WebCrawlerConfig; browserOptions
  * 브라우저를 닫기 직전에 그 브라우저가 쥔 쿠키를 모아 두는 launcher다.
  * 🔴 프로필 폴더에서 다시 읽지 않는 이유: 세션 쿠키(만료 없음)는 브라우저를 닫으면 프로필에 남지 않아, 수집 중 받은 로그인으로는 파일을 못 받는다.
  */
-class CookieCapturingLauncher implements BrowserLauncher {
+export class CookieCapturingLauncher implements BrowserLauncher {
   readonly cookies: ProfileCookie[] = [];
-  private readonly inner = new PuppeteerBrowserLauncher();
+
+  constructor(private readonly inner: BrowserLauncher = new PuppeteerBrowserLauncher()) {}
 
   async launch(options?: BrowserOptions): ReturnType<BrowserLauncher['launch']> {
     const browser = await this.inner.launch(options);
@@ -115,6 +117,8 @@ export interface JobRunnerOptions {
   notify: Notifier;
   /** 로그인 화면을 알아챘을 때 키를 내주는 쪽(하이브 키 관리). 없으면 로그인을 풀지 않는다. */
   loginKeys?: LoginKeyProvider;
+  /** 수집 설정의 `worker`가 있을 때 그 PC의 Chrome을 빌리는 쪽(하이브 앱 API). 없으면 `worker`가 있는 수집은 실패한다. */
+  chrome?: HiveChromeTransport;
   /** 시험에서 바꿔 끼운다. 기본은 `executeWebCrawler`. */
   execute?: CrawlExecutor;
   /** 동시에 도는 수집 수 상한. 기본 {@link DEFAULT_MAX_PARALLEL}. */
@@ -276,9 +280,12 @@ export class JobRunner {
     try {
       // 프로필 이름이 있으면 데이터 폴더 아래 그 프로필을, 없으면 프로필을 정하지 않아 빈 임시 프로필로 뜬다(다른 수집과 겹쳐 돌 수 있다).
       const requested = config.browserOptions?.userDataDir;
-      const browserOptions: BrowserOptions = profileName(config) === null ? {} : { userDataDir: resolveProfileDir(dataDir, requested) };
-      const capturing = downloadKeys(config).size > 0 ? new CookieCapturingLauncher() : undefined;
-      const results = await this.execute({ config, browserOptions, ...(this.options.loginKeys === undefined ? {} : { loginKeys: this.options.loginKeys }), onNavigation: (o) => observations.push(o), ...(capturing === undefined ? {} : { launcher: capturing }) });
+      // 🔴 `worker`가 있으면 Chrome은 그 PC에서 돈다 — 프로필 폴더는 그 PC 경로라 이쪽에서 만들지 않는다(하이브가 띄울 때 정한다).
+      const remote = this.remoteLauncher(config);
+      const browserOptions: BrowserOptions = remote !== undefined || profileName(config) === null ? {} : { userDataDir: resolveProfileDir(dataDir, requested) };
+      const capturing = downloadKeys(config).size > 0 ? new CookieCapturingLauncher(remote) : undefined;
+      const launcher = capturing ?? remote;
+      const results = await this.execute({ config, browserOptions, ...(this.options.loginKeys === undefined ? {} : { loginKeys: this.options.loginKeys }), onNavigation: (o) => observations.push(o), ...(launcher === undefined ? {} : { launcher }) });
       if (this.cancelled.has(id)) return;
       this.judge(config, results);
       const files = await this.download(config, results, filesDir, capturing?.cookies ?? []);
@@ -291,6 +298,13 @@ export class JobRunner {
     } finally {
       if (!persist) rmSync(filesDir, { recursive: true, force: true });
     }
+  }
+
+  /** 설정이 PC를 골랐으면 그 PC의 Chrome을 빌려 붙는 launcher를, 아니면 undefined(지금 길 그대로)를 돌려준다. */
+  private remoteLauncher(config: WebCrawlerConfig): BrowserLauncher | undefined {
+    if (config.worker === undefined) return undefined;
+    if (this.options.chrome === undefined) throw new Error(`워커 ${config.worker}의 Chrome을 빌릴 하이브 앱 API가 없다(HIVE_APP_API) — 하이브 앱으로 띄워야 PC를 고를 수 있다`);
+    return new HiveChromeLauncher(this.options.chrome, config.worker);
   }
 
   /**

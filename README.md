@@ -78,6 +78,8 @@ node apps/server/dist/main.js mcp --with-http  # stdio MCP + HTTP (하이브 앱
 
 🔴 **0행·꼴 어긋남은 성공이 아니다.** 꼴 검사는 설정의 `collectionConfigs[].valueShapes`(칸별 종류 text·number·date·url, 글자 수 범위, 빈 값 비율 상한)를 수집마다 대조한다. 값은 **설정을 만들 때 본 견본 행**에서 뽑는다 — 시험 수집(`try_collect`) 응답의 `suggestedValueShapes`를 설정에 넣어 저장한다. 꼴 검사는 기본 켬이고 설정 `shapeCheck: false`로 끈다(0행 실패는 끌 수 없다). 설정의 `timeout`(기본 30000)·`maxConcurrency`(기본 1)는 생략해도 서버가 채운다. `paginationSpec`은 `source.type` BROWSER에서만 쓴다. 값의 30%를 넘게 어긋나야 실패다.
 
+🔴 **어느 PC의 Chrome으로 돌지**는 설정 `worker`(하이브 워커 id)로 정한다. 비우면 앱이 도는 PC(메인)에서 지금처럼 Chrome을 띄운다. 값이 있으면 `HIVE_APP_API`의 `chrome.borrow`로 그 PC의 Chrome을 빌려 `puppeteer.connect`로 붙고, 끝나면 연결만 끊은 뒤 `chrome.return`한다(Chrome을 끄는 것은 하이브 몫). 설정·결과·받은 파일은 `worker`와 무관하게 앱 데이터 폴더에 남고, 프로필 폴더는 그 PC 경로라 이쪽에서 만들지 않는다(하이브가 띄울 때 정한다). 워커 끊김·Chrome 없음은 하이브가 준 문구 그대로 작업 실패 사유가 되고, 몰래 메인으로 옮겨 돌지 않는다. `HIVE_APP_API`가 없으면 `worker`가 있는 수집은 실패한다.
+
 ### 사람 브라우저 길
 
 로그인·캡차를 사람이 풀어 둔 브라우저(클로드 크롬 등)에서 쓴다. 설정에 `humanBrowser: true`로 표시한다.

@@ -1,0 +1,101 @@
+/**
+ * @author Seok Kyun. Choi.
+ * @since 2026-12-21
+ */
+import { RemoteBrowserLauncher, type BrowserLauncher, type BrowserOptions, type CrawlerBrowser } from '@autocast/browser';
+
+/** 하이브가 빌려 준 Chrome 하나다 — 앱 API `chrome.borrow`의 답. */
+export interface BorrowedChrome {
+  id: string;
+  /** 붙을 DevTools 주소(`ws://…`). */
+  wsUrl: string;
+  /** 실제로 Chrome이 뜬 PC. */
+  worker: string;
+}
+
+/** Chrome 빌리기·돌려주기를 하는 쪽이다. 시험이 바꿔 끼운다. */
+export interface HiveChromeTransport {
+  /** `worker`가 비면 하이브가 메인 PC로 정한다. 못 빌리면 하이브가 준 까닭 그대로 던진다(워커 끊김·Chrome 없음). */
+  borrow(worker: string | undefined): Promise<BorrowedChrome>;
+  /** 빌린 Chrome을 돌려준다. 실패해도 던지지 않는다(앱이 서 있지 않으면 하이브가 어차피 닫는다). */
+  giveBack(id: string): Promise<void>;
+}
+
+/** 하이브 앱 API의 `chrome.borrow`·`chrome.return`으로 통신하는 구현이다. `HIVE_APP_API`가 없으면 undefined. */
+export function createHiveChromeTransport(env: NodeJS.ProcessEnv = process.env, log: (message: string) => void = (m) => console.error(m)): HiveChromeTransport | undefined {
+  const api = env.HIVE_APP_API?.trim();
+  if (!api) return undefined;
+  const base = api.replace(/\/+$/, '');
+  const token = env.HIVE_APP_TOKEN?.trim();
+  const post = async (path: string, body: unknown, timeoutMs: number): Promise<Record<string, unknown>> => {
+    const response = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await response.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      // 본문이 JSON이 아니면 아래에서 상태 코드로만 말한다.
+    }
+    if (!response.ok) {
+      const reason = typeof parsed.error === 'string' && parsed.error !== '' ? parsed.error : `하이브 앱 API 오류 (HTTP ${response.status})`;
+      throw new Error(reason);
+    }
+    return parsed;
+  };
+  return {
+    async borrow(worker) {
+      // Chrome을 띄우는 시간(서브 워커는 원격 기동)이 들어 있어 키 읽기보다 넉넉하다.
+      const body = await post('/v1/chrome.borrow', { ...(worker === undefined ? {} : { worker }), headless: true }, 60_000);
+      const { id, ws_url: wsUrl, worker: where } = body;
+      if (typeof id !== 'string' || typeof wsUrl !== 'string' || id === '' || wsUrl === '') throw new Error('하이브가 Chrome 주소를 주지 않았다');
+      return { id, wsUrl, worker: typeof where === 'string' ? where : (worker ?? '') };
+    },
+    async giveBack(id) {
+      try {
+        await post('/v1/chrome.return', { id }, 10_000);
+      } catch (error) {
+        log(`Chrome 돌려주기 실패: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    },
+  };
+}
+
+/**
+ * 하이브에서 고른 PC의 Chrome을 빌려 붙는 launcher다 — 띄울 때마다 빌리고, 닫을 때 연결을 끊고 돌려준다.
+ * 🔴 `userDataDir` 같은 기동 옵션은 그 PC의 것이라 쓰지 않는다(하이브가 띄울 때 정한다). 몰래 메인으로 옮기지도 않는다 — 못 빌리면 그 까닭으로 실패한다.
+ */
+export class HiveChromeLauncher implements BrowserLauncher {
+  constructor(
+    private readonly transport: HiveChromeTransport,
+    private readonly worker: string | undefined,
+    /** 시험이 바꿔 끼운다. 기본은 빌린 주소에 `puppeteer.connect`로 붙는 launcher. */
+    private readonly remote: (wsUrl: string) => BrowserLauncher = (wsUrl) => new RemoteBrowserLauncher(wsUrl),
+  ) {}
+
+  async launch(options?: BrowserOptions): Promise<CrawlerBrowser> {
+    const borrowed = await this.transport.borrow(this.worker);
+    let browser: CrawlerBrowser;
+    try {
+      browser = await this.remote(borrowed.wsUrl).launch(options);
+    } catch (error) {
+      await this.transport.giveBack(borrowed.id);
+      throw error;
+    }
+    return {
+      newPage: () => browser.newPage(),
+      close: async () => {
+        try {
+          await browser.close();
+        } finally {
+          await this.transport.giveBack(borrowed.id);
+        }
+      },
+      ...(browser.cookies === undefined ? {} : { cookies: () => browser.cookies!() }),
+    };
+  }
+}

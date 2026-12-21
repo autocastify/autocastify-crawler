@@ -27,6 +27,7 @@ import type {
 
 interface PuppeteerLauncher {
   launch(options: LaunchOptions): Promise<Browser>;
+  connect(options: { browserWSEndpoint: string }): Promise<Browser>;
   use(plugin: unknown): PuppeteerLauncher;
   executablePath?(): string;
 }
@@ -296,6 +297,8 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
     private readonly browser: Browser,
     private readonly interceptorOptions: InterceptorOptions = {},
     private readonly blockPopups = false,
+    /** 원격 Chrome이면 닫을 때 끄지 않고 연결만 끊는다 — Chrome을 끄는 것은 빌려 준 쪽 몫이다. */
+    private readonly disconnectOnClose = false,
   ) {}
 
   /**
@@ -387,7 +390,8 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
   }
 
   async close(): Promise<void> {
-    await this.browser.close();
+    if (this.disconnectOnClose) await this.browser.disconnect();
+    else await this.browser.close();
   }
 
   async cookies(): Promise<BrowserCookie[]> {
@@ -534,3 +538,64 @@ export class PuppeteerBrowserLauncher implements BrowserLauncher {
 /** 기본 Puppeteer launcher로 브라우저를 초기화한다. */
 export const initializeBrowser = async (launchOptions?: BrowserOptions): Promise<CrawlerBrowser> =>
   new PuppeteerBrowserLauncher().launch(launchOptions);
+
+/** {@link RemoteBrowserLauncher}가 붙을 주소를 받는 길 — 문자열이면 그대로, 함수면 붙기 직전에 부른다. */
+export type RemoteEndpoint = string | (() => Promise<string>);
+
+/**
+ * 이미 떠 있는 Chrome의 DevTools 주소(ws)에 붙는 launcher다(`puppeteer.connect`). 닫을 때는 `disconnect`만 한다.
+ *
+ * 🔴 **Chrome을 띄우고 끄는 것은 이 launcher의 몫이 아니다**(하이브가 워커 PC에 띄워 빌려 준다). 그래서 `userDataDir`·`executablePath`·
+ * `headless`·`args` 같은 기동 옵션은 쓰지 않는다 — 그 PC의 경로라 이쪽 프로세스가 만들 수 없다. 페이지 쪽 옵션(`useStealth`·
+ * `blockThirdParty`·`extraBlockHosts`·`blockPopups`)만 따른다.
+ */
+export class RemoteBrowserLauncher implements BrowserLauncher {
+  constructor(
+    private readonly endpoint: RemoteEndpoint,
+    /** 붙기를 기다리는 시간(밀리초). 응답이 없는 주소(끊긴 워커)에서 무한정 기다리지 않는다. */
+    private readonly connectTimeoutMs = 15_000,
+  ) {}
+
+  async launch(options?: BrowserOptions): Promise<CrawlerBrowser> {
+    const browserWSEndpoint = typeof this.endpoint === 'function' ? await this.endpoint() : this.endpoint;
+    const puppeteer = await getPuppeteer(options?.useStealth ?? false);
+    const browser = await this.connect(puppeteer, browserWSEndpoint);
+    const adapter = new PuppeteerBrowserAdapter(
+      browser,
+      {
+        ...(options?.blockThirdParty === undefined ? {} : { blockThirdParty: options.blockThirdParty }),
+        ...(options?.extraBlockHosts === undefined ? {} : { extraBlockHosts: options.extraBlockHosts }),
+      },
+      options?.blockPopups === true,
+      true,
+    );
+    try {
+      await adapter.init();
+    } catch (error) {
+      await browser.disconnect();
+      throw error;
+    }
+    return adapter;
+  }
+
+  /** `puppeteer.connect`를 시간 상한과 함께 부른다 — 상한을 넘어 늦게 붙은 연결은 바로 끊는다. */
+  private async connect(puppeteer: PuppeteerLauncher, browserWSEndpoint: string): Promise<Browser> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const connecting = puppeteer.connect({ browserWSEndpoint });
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error(`원격 Chrome에 ${Math.round(this.connectTimeoutMs / 1000)}초 안에 붙지 못했다(워커가 끊겼거나 Chrome이 내려갔을 수 있다)`));
+      }, this.connectTimeoutMs);
+    });
+    try {
+      return await Promise.race([connecting, timeout]);
+    } catch (error) {
+      void connecting.then((late) => (timedOut ? late.disconnect() : undefined)).catch(() => undefined);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

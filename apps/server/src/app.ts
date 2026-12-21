@@ -14,6 +14,7 @@ import { classifyFailure, FAILURE_HINTS, judgeResults, ShapeMismatchError } from
 import { ProfileSessions, type ProfileAct } from './profile-sessions.js';
 import type { BrowserLauncher } from '@autocast/browser';
 import { createHiveKeysTransport, HiveLoginKeys } from './hive-keys.js';
+import { createHiveChromeTransport, type HiveChromeTransport } from './hive-chrome.js';
 import { createNotifier, type Notifier } from './notify.js';
 import { Store, type JobRecord } from './store.js';
 
@@ -121,6 +122,8 @@ export interface AppOptions {
   execute?: CrawlExecutor;
   /** 로그인 키 공급자. 기본은 하이브 키 관리(`HIVE_APP_API`)에서 읽는 {@link HiveLoginKeys}(시험이 바꿔 끼운다). */
   loginKeys?: LoginKeyProvider;
+  /** 다른 PC의 Chrome을 빌리는 쪽. 기본은 하이브 앱 API(`HIVE_APP_API`)의 `chrome.borrow`(시험이 바꿔 끼운다). */
+  chrome?: HiveChromeTransport;
   /** 동시에 도는 수집 수 상한. 기본은 환경 변수 `CRAWLER_MAX_PARALLEL`, 없으면 3. */
   maxParallel?: number;
   /** 로그인 프로필 세션이 브라우저를 띄우는 방법. 기본은 Puppeteer(시험에서 바꿔 끼운다). */
@@ -146,11 +149,13 @@ export class App {
     applyDataDirEnv(env, this.dataDir);
     this.store = new Store(join(this.dataDir, DATA_LAYOUT.db));
     this.loginKeys = options.loginKeys ?? new HiveLoginKeys(this.dataDir, createHiveKeysTransport(env, options.log));
+    const chrome = options.chrome ?? createHiveChromeTransport(env, options.log);
     this.runner = new JobRunner({
       store: this.store,
       dataDir: this.dataDir,
       notify: options.notify ?? createNotifier(env, options.log),
       loginKeys: this.loginKeys,
+      ...(chrome === undefined ? {} : { chrome }),
       ...(options.execute === undefined ? {} : { execute: options.execute }),
       maxParallel: options.maxParallel ?? parseMaxParallel(env.CRAWLER_MAX_PARALLEL),
       ...(options.log === undefined ? {} : { log: options.log }),
