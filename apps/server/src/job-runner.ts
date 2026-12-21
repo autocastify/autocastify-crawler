@@ -304,7 +304,7 @@ export class JobRunner {
   private remoteLauncher(config: WebCrawlerConfig): BrowserLauncher | undefined {
     if (config.worker === undefined) return undefined;
     if (this.options.chrome === undefined) throw new Error(`워커 ${config.worker}의 Chrome을 빌릴 하이브 앱 API가 없다(HIVE_APP_API) — 하이브 앱으로 띄워야 PC를 고를 수 있다`);
-    return new HiveChromeLauncher(this.options.chrome, config.worker);
+    return new HiveChromeLauncher(this.options.chrome, config.worker, undefined, profileName(config) !== null);
   }
 
   /**

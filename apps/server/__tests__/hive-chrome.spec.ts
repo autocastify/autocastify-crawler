@@ -52,6 +52,16 @@ describe('HiveChromeLauncher', () => {
     await expect(new HiveChromeLauncher(transport, 'w-sub').launch()).rejects.toThrow('워커 w-sub 끊김');
   });
 
+  it('로그인이 필요한 수집인데 임시 프로필(temp)로 떴으면 돌려주고 실패한다', async () => {
+    const returned: string[] = [];
+    const transport: HiveChromeTransport = {
+      borrow: async () => ({ id: 'b3', wsUrl: 'ws://x', worker: 'w-sub', profileMode: 'temp' }),
+      giveBack: async (id) => void returned.push(id),
+    };
+    await expect(new HiveChromeLauncher(transport, 'w-sub', undefined, true).launch()).rejects.toThrow('임시 프로필');
+    expect(returned).toEqual(['b3']);
+  });
+
   it('붙기에 실패하면 빌린 Chrome을 돌려주고 실패한다', async () => {
     const returned: string[] = [];
     const transport: HiveChromeTransport = {
@@ -102,7 +112,7 @@ describe('createHiveChromeTransport', () => {
 
   it('chrome.borrow·chrome.return을 토큰과 함께 부른다', async () => {
     const transport = createHiveChromeTransport({ HIVE_APP_API: `${api}/`, HIVE_APP_TOKEN: 'tok' })!;
-    expect(await transport.borrow('w1')).toEqual({ id: 'c1', wsUrl: 'ws://127.0.0.1:9/devtools/browser/s', worker: 'w1' });
+    expect(await transport.borrow('w1')).toEqual({ id: 'c1', wsUrl: 'ws://127.0.0.1:9/devtools/browser/s', worker: 'w1', profileMode: 'temp' });
     await transport.giveBack('c1');
     expect(seen.map((s) => s.path)).toEqual(['/v1/chrome.borrow', '/v1/chrome.return']);
     expect(seen[0]).toMatchObject({ auth: 'Bearer tok', body: { worker: 'w1', headless: true } });

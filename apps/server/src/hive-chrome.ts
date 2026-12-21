@@ -11,6 +11,8 @@ export interface BorrowedChrome {
   wsUrl: string;
   /** 실제로 Chrome이 뜬 PC. */
   worker: string;
+  /** `shared`면 그 PC의 로그인 프로필 한 곳을 쥔 Chrome, `temp`면 빈 임시 프로필(로그인 세션 없음). 모르면 undefined. */
+  profileMode?: string;
 }
 
 /** Chrome 빌리기·돌려주기를 하는 쪽이다. 시험이 바꿔 끼운다. */
@@ -51,9 +53,9 @@ export function createHiveChromeTransport(env: NodeJS.ProcessEnv = process.env, 
     async borrow(worker) {
       // Chrome을 띄우는 시간(서브 워커는 원격 기동)이 들어 있어 키 읽기보다 넉넉하다.
       const body = await post('/v1/chrome.borrow', { ...(worker === undefined ? {} : { worker }), headless: true }, 60_000);
-      const { id, ws_url: wsUrl, worker: where } = body;
+      const { id, ws_url: wsUrl, worker: where, profile_mode: profileMode } = body;
       if (typeof id !== 'string' || typeof wsUrl !== 'string' || id === '' || wsUrl === '') throw new Error('하이브가 Chrome 주소를 주지 않았다');
-      return { id, wsUrl, worker: typeof where === 'string' ? where : (worker ?? '') };
+      return { id, wsUrl, worker: typeof where === 'string' ? where : (worker ?? ''), ...(typeof profileMode === 'string' ? { profileMode } : {}) };
     },
     async giveBack(id) {
       try {
@@ -75,10 +77,16 @@ export class HiveChromeLauncher implements BrowserLauncher {
     private readonly worker: string | undefined,
     /** 시험이 바꿔 끼운다. 기본은 빌린 주소에 `puppeteer.connect`로 붙는 launcher. */
     private readonly remote: (wsUrl: string) => BrowserLauncher = (wsUrl) => new RemoteBrowserLauncher(wsUrl),
+    /** 로그인 세션이 필요한 수집이면 true — 빈 임시 프로필(`temp`)로 뜬 Chrome이면 조용히 로그인 화면을 만나지 않고 여기서 실패한다. */
+    private readonly needsLogin = false,
   ) {}
 
   async launch(options?: BrowserOptions): Promise<CrawlerBrowser> {
     const borrowed = await this.transport.borrow(this.worker);
+    if (this.needsLogin && borrowed.profileMode === 'temp') {
+      await this.transport.giveBack(borrowed.id);
+      throw new Error(`워커 ${borrowed.worker}의 로그인 프로필을 다른 Chrome이 쥐고 있어 빈 임시 프로필로 떴다 — 로그인이 필요한 수집은 할 수 없다`);
+    }
     let browser: CrawlerBrowser;
     try {
       browser = await this.remote(borrowed.wsUrl).launch(options);
