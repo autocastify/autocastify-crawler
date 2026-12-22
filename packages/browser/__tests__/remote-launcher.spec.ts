@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { createServer as createNetServer, type AddressInfo } from 'node:net';
+import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveChromePath } from '../src/chrome-path.js';
@@ -69,12 +69,15 @@ describe('RemoteBrowserLauncher', () => {
 
   it('주소에 붙지 못하면 그 오류로 실패한다', async () => {
     // 받기만 하고 답이 없는 주소 — 끊긴 워커처럼 무한정 기다리게 되는 경우다.
-    const silent = createNetServer(() => undefined);
+    // 받아 둔 소켓은 직접 끊어야 한다 — server.close()는 열린 연결을 남겨 jest가 끝나지 않는다.
+    const accepted: Socket[] = [];
+    const silent = createNetServer((socket) => accepted.push(socket));
     await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
     try {
       const port = (silent.address() as AddressInfo).port;
       await expect(new RemoteBrowserLauncher(`ws://127.0.0.1:${port}/devtools/browser/none`, 500).launch()).rejects.toThrow('붙지 못했다');
     } finally {
+      for (const socket of accepted) socket.destroy();
       silent.close();
     }
   }, 20_000);
