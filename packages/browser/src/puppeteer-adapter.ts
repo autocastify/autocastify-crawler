@@ -7,6 +7,7 @@ import { OutboundRequestInterceptor, type InterceptorOptions } from './outbound-
 import { DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH } from './constant.js';
 import { resolveChromePath } from './chrome-path.js';
 import { browserLaunchEnv, isDisplayLaunchFailure, shouldForceHeadless } from './display.js';
+import { startPinningProxy, withoutProxyArgs, type PinningProxy } from './pinning-proxy.js';
 import type {
   BrowserBox,
   BrowserCookie,
@@ -299,6 +300,8 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
     private readonly blockPopups = false,
     /** 원격 Chrome이면 닫을 때 끄지 않고 연결만 끊는다 — Chrome을 끄는 것은 빌려 준 쪽 몫이다. */
     private readonly disconnectOnClose = false,
+    /** 브라우저와 함께 닫을 주소 고정 프록시. */
+    private readonly proxy?: PinningProxy,
   ) {}
 
   /**
@@ -390,8 +393,12 @@ class PuppeteerBrowserAdapter implements CrawlerBrowser {
   }
 
   async close(): Promise<void> {
-    if (this.disconnectOnClose) await this.browser.disconnect();
-    else await this.browser.close();
+    try {
+      if (this.disconnectOnClose) await this.browser.disconnect();
+      else await this.browser.close();
+    } finally {
+      await this.proxy?.close();
+    }
   }
 
   async cookies(): Promise<BrowserCookie[]> {
@@ -462,9 +469,8 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
   const puppeteer = await getPuppeteer(useStealth);
 
   const customLaunchOptions = Object.fromEntries(
-    Object.entries(launchOptions ?? {}).filter(([key]) => key !== 'useStealth' && key !== 'requireWindow' && key !== 'blockThirdParty' && key !== 'blockPopups' && key !== 'extraBlockHosts'),
+    Object.entries(launchOptions ?? {}).filter(([key]) => key !== 'useStealth' && key !== 'requireWindow' && key !== 'blockThirdParty' && key !== 'blockPopups' && key !== 'extraBlockHosts' && key !== 'pinAddresses'),
   ) as LaunchOptions;
-  const args = customLaunchOptions.args ?? [];
   const requireWindow = launchOptions?.requireWindow ?? false;
   const forceHeadless = !requireWindow && shouldForceHeadless(customLaunchOptions.headless);
   if (forceHeadless) {
@@ -474,6 +480,10 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
   }
   // 🔴 Chrome을 먼저 찾는다 — 없으면 puppeteer의 긴 오류 대신 까닭과 hint가 있는 ChromeNotFoundError로 끝낸다.
   const executablePath = resolveChromePath({ executablePath: customLaunchOptions.executablePath, bundledPath: bundledChromePath(puppeteer) });
+  const pin = launchOptions?.pinAddresses;
+  // 🔴 프록시는 Chrome을 찾은 뒤에 연다 — 그 전에 실패하면 닫을 것이 없어야 한다.
+  const proxy = pin ? await startPinningProxy(pin === true ? {} : pin) : undefined;
+  const args = proxy ? [...withoutProxyArgs(customLaunchOptions.args ?? []), ...proxy.args] : (customLaunchOptions.args ?? []);
   const options: LaunchOptions = {
     headless: true,
     ...customLaunchOptions,
@@ -496,36 +506,46 @@ const launchPuppeteerBrowser = async (launchOptions?: BrowserOptions): Promise<C
 
   // console.info('Browser options > ', JSON.stringify(options, null, 2));
 
-  // headless에는 DISPLAY를 건네지 않는다 — 건네면 Chrome 기동이 1분 가까이 걸린다(`browserLaunchEnv`).
-  const launchEnv = options.env ?? browserLaunchEnv(options.headless);
-  let browserInstance;
+  let browserInstance: Browser | undefined;
   try {
-    browserInstance = await puppeteer.launch(launchEnv ? { ...options, env: launchEnv } : options);
+    // headless에는 DISPLAY를 건네지 않는다 — 건네면 Chrome 기동이 1분 가까이 걸린다(`browserLaunchEnv`).
+    const launchEnv = options.env ?? browserLaunchEnv(options.headless);
+    try {
+      browserInstance = await puppeteer.launch(launchEnv ? { ...options, env: launchEnv } : options);
+    } catch (error) {
+      // 소켓이 있어도 X 서버가 죽어 있을 수 있다(WSLg 재기동) — 창 브라우저가 표시 장치 때문에 못 떴으면 같은 요청을 headless로 한 번 더 띄운다.
+      if (requireWindow || options.headless !== false || !isDisplayLaunchFailure(error)) throw error;
+      console.warn('[browser] 창 브라우저 기동이 표시 장치 문제로 실패해 headless로 다시 띄웁니다.', error instanceof Error ? error.message : error);
+      const headlessOptions: LaunchOptions = { ...options, headless: true };
+      const headlessEnv = options.env ?? browserLaunchEnv(true);
+      browserInstance = await puppeteer.launch(headlessEnv ? { ...headlessOptions, env: headlessEnv } : headlessOptions);
+    }
+
+    if (!browserInstance) {
+      throw new Error('Failed to create browser instance');
+    }
+    // Chrome이 스스로 죽어도 프록시 포트가 남지 않게 한다.
+    if (proxy) browserInstance.once('disconnected', () => void proxy.close());
+
+    console.info('Browser instance created successfully');
+
+    const adapter = new PuppeteerBrowserAdapter(
+      browserInstance,
+      {
+        ...(launchOptions?.blockThirdParty === undefined ? {} : { blockThirdParty: launchOptions.blockThirdParty }),
+        ...(launchOptions?.extraBlockHosts === undefined ? {} : { extraBlockHosts: launchOptions.extraBlockHosts }),
+      },
+      launchOptions?.blockPopups === true,
+      false,
+      proxy,
+    );
+    await adapter.init();
+    return adapter;
   } catch (error) {
-    // 소켓이 있어도 X 서버가 죽어 있을 수 있다(WSLg 재기동) — 창 브라우저가 표시 장치 때문에 못 떴으면 같은 요청을 headless로 한 번 더 띄운다.
-    if (requireWindow || options.headless !== false || !isDisplayLaunchFailure(error)) throw error;
-    console.warn('[browser] 창 브라우저 기동이 표시 장치 문제로 실패해 headless로 다시 띄웁니다.', error instanceof Error ? error.message : error);
-    const headlessOptions: LaunchOptions = { ...options, headless: true };
-    const headlessEnv = options.env ?? browserLaunchEnv(true);
-    browserInstance = await puppeteer.launch(headlessEnv ? { ...headlessOptions, env: headlessEnv } : headlessOptions);
+    await browserInstance?.close().catch(() => undefined);
+    await proxy?.close();
+    throw error;
   }
-
-  if (!browserInstance) {
-    throw new Error('Failed to create browser instance');
-  }
-
-  console.info('Browser instance created successfully');
-
-  const adapter = new PuppeteerBrowserAdapter(
-    browserInstance,
-    {
-      ...(launchOptions?.blockThirdParty === undefined ? {} : { blockThirdParty: launchOptions.blockThirdParty }),
-      ...(launchOptions?.extraBlockHosts === undefined ? {} : { extraBlockHosts: launchOptions.extraBlockHosts }),
-    },
-    launchOptions?.blockPopups === true,
-  );
-  await adapter.init();
-  return adapter;
 };
 
 /** Puppeteer 구현을 브라우저 중립 실행 계약에 연결한다. */
@@ -547,7 +567,7 @@ export type RemoteEndpoint = string | (() => Promise<string>);
  *
  * 🔴 **Chrome을 띄우고 끄는 것은 이 launcher의 몫이 아니다**(호출자가 다른 PC에 띄워 빌려 준다). 그래서 `userDataDir`·`executablePath`·
  * `headless`·`args` 같은 기동 옵션은 쓰지 않는다 — 그 PC의 경로라 이쪽 프로세스가 만들 수 없다. 페이지 쪽 옵션(`useStealth`·
- * `blockThirdParty`·`extraBlockHosts`·`blockPopups`)만 따른다.
+ * `blockThirdParty`·`extraBlockHosts`·`blockPopups`)만 따른다. `pinAddresses`도 걸리지 않는다 — 다른 PC의 Chrome은 이 기계의 루프백 프록시에 닿지 못한다.
  */
 export class RemoteBrowserLauncher implements BrowserLauncher {
   constructor(

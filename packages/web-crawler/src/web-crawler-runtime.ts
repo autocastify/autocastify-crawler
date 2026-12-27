@@ -4,6 +4,7 @@
  */
 import { chooseProfile, disposeProfile } from '@autocast/browser';
 import { resolveBrowserOptions } from './core/browser.js';
+import { isSafeCrawlUrl } from './core/content-analysis/url-safety.js';
 import type { BrowserLauncher } from './core/browser-port.js';
 import { PuppeteerBrowserLauncher } from './core/puppeteer-browser-adapter.js';
 import { analyzePageContent } from './core/content-analysis/page-content-analyzer.js';
@@ -56,6 +57,21 @@ async function withLaunchedBrowser<T>(
     disposeProfile(profile);
   }
 }
+
+/**
+ * 요청 가드를 거는 수집의 브라우저 옵션 — 가드는 이름만 보므로 연결 주소까지 고정한다(DNS 리바인딩 차단).
+ * 🔴 고정의 선택지는 코드가 준 `browserOptions`만 따른다 — 설정(JSON)이 끄거나 바꾸지 못한다.
+ */
+const pinned = (options: BrowserOptions | undefined, fromCaller: BrowserOptions | undefined): BrowserOptions => ({
+  ...options,
+  pinAddresses: fromCaller?.pinAddresses || true,
+});
+
+/** 대상 페이지가 고른 링크를 따라가는 설정인가 — 그 후속 수집은 같은 브라우저에서 요청 가드를 건다. */
+const followsPageLinks = (config: WebCrawlerConfig): boolean =>
+  config.collectionConfigs?.some((collection) =>
+    collection.extractionSpecs?.some((spec) => (spec.accept ?? spec.contentType) === 'LINK' && ((spec.extractionSpecs?.length ?? 0) > 0 || spec.discovery?.enabled === true)),
+  ) ?? false;
 
 /** 웹 크롤러 실행에 필요한 전송 계층 중립 입력이다. */
 export interface ExecuteWebCrawlerOptions {
@@ -145,7 +161,7 @@ export async function executePageExtraction({
 }: ExecutePageExtractionOptions): Promise<PageExtractionResult> {
   return withLaunchedBrowser(
     launcher,
-    browserOptions,
+    pinned(browserOptions, browserOptions),
     (browser) => extractPageValues(browser, url, { goal, ...(aiClient === undefined ? {} : { aiClient }), model, ...(fields === undefined ? {} : { fields }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }),
     (error): PageExtractionResult | undefined => {
       const message = error instanceof Error ? error.message : String(error);
@@ -178,7 +194,7 @@ export async function executePageHealthCheck({
   launcher = new PuppeteerBrowserLauncher(),
   browserOptions,
 }: ExecutePageHealthCheckOptions): Promise<PageHealthResult> {
-  return withLaunchedBrowser(launcher, browserOptions, (browser) => checkPageHealth(browser, url, timeoutMs === undefined ? {} : { timeoutMs }));
+  return withLaunchedBrowser(launcher, pinned(browserOptions, browserOptions), (browser) => checkPageHealth(browser, url, timeoutMs === undefined ? {} : { timeoutMs }));
 }
 
 /** 실행 인자를 URL 템플릿에 적용한 크롤러 설정을 생성한다. */
@@ -195,7 +211,7 @@ export async function executePageContentAnalysis({
   launcher = new PuppeteerBrowserLauncher(),
   browserOptions,
 }: ExecutePageContentAnalysisOptions): Promise<PageContentAnalysisResult> {
-  return withLaunchedBrowser(launcher, browserOptions, (browser) => analyzePageContent(browser, applyArgsToUrl(url, args), { ...(aiClient === undefined ? {} : { aiClient }), model }));
+  return withLaunchedBrowser(launcher, pinned(browserOptions, browserOptions), (browser) => analyzePageContent(browser, applyArgsToUrl(url, args), { ...(aiClient === undefined ? {} : { aiClient }), model }));
 }
 
 /** 브라우저 생명주기를 관리하며 설정 한 건을 크롤링한다. */
@@ -236,7 +252,11 @@ export async function executeWebCrawler({
         })
       : undefined;
 
-  return withLaunchedBrowser(launcher, Object.keys(resolvedOptions).length > 0 ? resolvedOptions : undefined, (browser) =>
+  // 시작 주소가 내부(로컬 fixture)인 설정은 가드 없이는 고정하지 않는다 — 고정하면 시작 페이지부터 못 연다.
+  const guarded = requestGuard !== undefined || (followsPageLinks(resolvedConfig) && (await isSafeCrawlUrl(resolvedConfig.url)));
+  const plainOptions = Object.keys(resolvedOptions).length > 0 ? resolvedOptions : undefined;
+
+  return withLaunchedBrowser(launcher, guarded ? pinned(resolvedOptions, browserOptions) : plainOptions, (browser) =>
     concurrencyCrawlPage(browser, resolvedConfig, extraExtractionProfileResolver, onNavigation, webCrawlerExtractor, requestGuard, loginKeys),
   );
 }

@@ -64,7 +64,7 @@ export const assertSafeCrawlUrl = async (
    * 다만 **요청 직전 사전 점검처럼 뒤에 요청 가드가 다시 보는 호출처**는 `allowUnresolved`로 통과시킬 수 있다 — DNS가 잠깐 흔들릴 때 보안 오류가 아니라
    * 실제 이동 실패로 보이게 하려는 것이다(2026-09-06, 후속 수집이 `UNSAFE_URL`로 멈춘 사례).
    *
-   * ⚠️ **DNS 리바인딩은 여기서 막지 못한다.** 검사 시점과 요청 시점 사이에 이름이 사설 주소로 바뀌는 경우다 — 연결 고정(`resolveSafeCrawlAddress`)이 막는다.
+   * ⚠️ **DNS 리바인딩은 여기서 막지 못한다.** 검사 시점과 요청 시점 사이에 이름이 사설 주소로 바뀌는 경우다 — 연결 고정(`resolveSafeCrawlAddresses`, 브라우저는 `@autocast/browser`의 고정 프록시)이 막는다.
    */
   let addresses: readonly { readonly address: string }[];
   try {
@@ -95,34 +95,43 @@ export const isSafeCrawlUrl = async (value: string, env: NodeJS.ProcessEnv = pro
 };
 
 /**
- * {@link assertSafeCrawlUrl}과 같은 검사를 하고, 통과하면 **연결할 주소 하나를 돌려준다**(그 주소로 연결을 고정하라고 — 검사와 연결 사이에 이름을 다시 풀면 DNS 리바인딩 틈이 생긴다).
- * 안전하지 않거나 주소를 못 구하면 `undefined`다 — 호출자는 요청을 보내지 않는다(robots.txt는 못 받으면 "정한 간격 없음"이다).
+ * {@link assertSafeCrawlUrl}과 같은 검사를 하고, 통과하면 **연결해도 되는 주소를 모두 돌려준다**(IPv4 먼저). 그 주소로만 연결한다 — 검사와 연결 사이에 이름을 다시 풀면 DNS 리바인딩 틈이 생긴다.
+ * 하나라도 내부 주소면 통째로 거절한다. 안전하지 않거나 주소를 못 구하면 빈 배열이다.
+ */
+export const resolveSafeCrawlAddresses = async (
+  value: string,
+  env: NodeJS.ProcessEnv = process.env,
+  resolveHost: (hostname: string) => Promise<{ address: string; family: number }[]> = (hostname) => lookup(hostname, { all: true }),
+): Promise<PinnedAddress[]> => {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return [];
+    if (url.username || url.password) return [];
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const privateOk = allowsPrivateNetwork(env);
+    if (!privateOk && (hostname === 'localhost' || hostname.endsWith('.localhost'))) return [];
+
+    const family = isIP(hostname);
+    if (family) return privateOk || !isPrivateAddress(hostname) ? [{ address: hostname, family: family as 4 | 6 }] : [];
+
+    const addresses = await resolveHost(hostname);
+    if (!privateOk && addresses.some(({ address }) => isPrivateAddress(address))) return [];
+    // IPv6 경로가 없는 기계가 많아 IPv4가 있으면 먼저 쓴다 — 안전 검사는 위에서 모든 주소에 이미 했다.
+    return [...addresses.filter((entry) => entry.family === 4), ...addresses.filter((entry) => entry.family !== 4)].map((entry) => ({ address: entry.address, family: entry.family as 4 | 6 }));
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * {@link resolveSafeCrawlAddresses}의 첫 주소 하나 — 안전하지 않거나 주소를 못 구하면 `undefined`다.
+ * 호출자는 요청을 보내지 않는다(robots.txt는 못 받으면 "정한 간격 없음"이다).
  */
 export const resolveSafeCrawlAddress = async (
   value: string,
   env: NodeJS.ProcessEnv = process.env,
-  resolveHost: (hostname: string) => Promise<{ address: string; family: number }[]> = (hostname) => lookup(hostname, { all: true }),
-): Promise<PinnedAddress | undefined> => {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
-    if (url.username || url.password) return undefined;
-    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    const privateOk = allowsPrivateNetwork(env);
-    if (!privateOk && (hostname === 'localhost' || hostname.endsWith('.localhost'))) return undefined;
-
-    const family = isIP(hostname);
-    if (family) return privateOk || !isPrivateAddress(hostname) ? { address: hostname, family: family as 4 | 6 } : undefined;
-
-    const addresses = await resolveHost(hostname);
-    if (!privateOk && addresses.some(({ address }) => isPrivateAddress(address))) return undefined;
-    // IPv6 경로가 없는 기계가 많아 IPv4가 있으면 먼저 쓴다 — 안전 검사는 위에서 모든 주소에 이미 했다.
-    const first = addresses.find((entry) => entry.family === 4) ?? addresses[0];
-    return first ? { address: first.address, family: first.family as 4 | 6 } : undefined;
-  } catch {
-    return undefined;
-  }
-};
+  resolveHost?: (hostname: string) => Promise<{ address: string; family: number }[]>,
+): Promise<PinnedAddress | undefined> => (await resolveSafeCrawlAddresses(value, env, resolveHost))[0];
 
 /** IPv4 점 표기(`a.b.c.d`)가 내부 대역인가. 점 네 칸이 아니면 `false`다. */
 const isPrivateIPv4 = (parts: readonly number[]): boolean => {

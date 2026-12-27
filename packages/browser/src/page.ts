@@ -54,7 +54,7 @@ export const initializePage = async ({
 };
 
 /** 일시적 네트워크 오류 — 잠시 뒤 다시 하면 되는 것만 모았다. `ERR_NAME_NOT_RESOLVED`·4xx 같은 영구 오류는 넣지 않는다. */
-const TRANSIENT_NAVIGATION_ERRORS = /net::ERR_(CONNECTION_\w+|TIMED_OUT|NETWORK_CHANGED|EMPTY_RESPONSE)/;
+const TRANSIENT_NAVIGATION_ERRORS = /net::ERR_(CONNECTION_\w+|TUNNEL_CONNECTION_FAILED|TIMED_OUT|NETWORK_CHANGED|EMPTY_RESPONSE)/;
 
 /** 페이지 이동을 다시 시도할 오류인지 판단한다 — 시간 초과와 일시적 네트워크 오류만 true다. */
 export const isRetryableNavigationError = (error: Error): boolean =>

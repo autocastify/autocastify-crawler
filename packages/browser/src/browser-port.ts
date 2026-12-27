@@ -2,6 +2,18 @@
  * @author Seok Kyun. Choi.
  * @since 2026-07-16
  */
+import type { Socket } from 'node:net';
+
+/** 주소 고정 프록시의 선택지다. 전부 생략하면 이 기계의 이름 풀이·환경 변수를 쓴다. */
+export interface PinAddressOptions {
+  /** 사설망 허용 여부를 읽는 환경 변수 모음. 기본 `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** 이름을 주소 목록으로 푼다. */
+  resolveHost?: (hostname: string) => Promise<{ address: string; family: number }[]>;
+  /** 검사를 통과한 주소로 TCP 연결을 연다. */
+  connect?: (target: { address: string; family: 4 | 6; port: number }) => Socket;
+}
+
 /** 브라우저 구현과 무관하게 지원하는 실행 옵션이다. */
 export interface BrowserOptions {
   args?: string[];
@@ -31,6 +43,13 @@ export interface BrowserOptions {
    * 🔴 **요청 가드는 `newPage()`로 만든 페이지에만 걸린다.** 사람이 조작하는 프로필 브라우저는 페이지 스크립트가 새 창을 열어 가드 없는 페이지를 만들 수 있어 켠다. 기본은 끔(수집은 팝업을 쓰는 사이트가 있다).
    */
   blockPopups?: boolean;
+  /**
+   * 브라우저의 모든 연결을 루프백 프록시로 보내, 프록시가 **검사한 바로 그 주소로** 연결하게 한다(DNS 리바인딩 차단). 요청 가드를 거는 수집이 켠다.
+   *
+   * 🔴 시스템 프록시를 쓰지 않고, 호출자가 준 프록시 인자(`--proxy-*`)도 버린다. 사람이 로그인하려고 여는 창에는 켜지 않는다.
+   * 이미 떠 있는 Chrome에 붙는 `RemoteBrowserLauncher`에는 걸 수 없다(이 기계의 프록시에 닿지 못한다).
+   */
+  pinAddresses?: boolean | PinAddressOptions;
 }
 
 /** 요소 대기에 사용하는 브라우저 중립 옵션이다. */

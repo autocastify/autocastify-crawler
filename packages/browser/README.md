@@ -10,6 +10,7 @@
 |---|---|
 | `browser-port.ts` | `CrawlerPage`·`CrawlerBrowser`·`BrowserLauncher` — 드라이버 중립 계약 |
 | `puppeteer-adapter.ts` | puppeteer 어댑터. `useStealth`로 stealth 플러그인을 붙인다 |
+| `pinning-proxy.ts` | 주소 고정 루프백 프록시(`pinAddresses`) — 검사한 주소로만 연결한다 |
 | `page.ts` | 페이지 수명주기 — 뷰포트·UA·기본 헤더·타임아웃·이동 재시도 |
 | `condition.ts` | `ConditionSpec` 평가 (URL·selector·텍스트·HTTP 상태, `any`/`all` 재귀) |
 | `macro.ts` | 선언적 매크로 실행기 |
@@ -26,3 +27,6 @@
 - 🔴 **응답 관측(`onResponse`)은 `isNavigation()`만으로 부족하다.** iframe의 최초 요청도 이동 요청이라 광고가 많은 페이지에서 리다이렉트 이력이 광고 네트워크 주소로 뒤덮인다 — `isMainFrame()`을 함께 본다(실측에서 그렇게 됐다).
 - **`@autocast/browser/constant`는 puppeteer를 끌지 않는 하위 경로다.** 브라우저 번들(콘솔)로 들어가는 코드는 배럴 대신 이 경로를 쓴다 — 배럴을 쓰면 puppeteer가 딸려 들어와 빌드가 깨진다.
 - **오토스크롤의 끝 판정은 하나가 아니다.** 높이·행 수·바닥 도달을 함께 보고 `reason`(`BOTTOM`/`STABLE`/`BLOCKED`/`TIMEOUT`/`MAX_SCROLLS`)으로 이유를 남긴다 — 막힌 것과 다 내려간 것을 구분하지 못하면 부분 수집이 성공으로 끝난다.
+- 🔴 **요청 가드는 이름만 본다.** 가드를 거는 수집은 `pinAddresses`를 켠다 — Chrome이 같은 이름을 다시 풀어 내부 주소에 닿는 것(DNS 리바인딩)을 프록시가 막는다. `web-crawler`의 수집 함수와 `extract-engine`의 `publicTargetsOnly`는 스스로 켠다. 브라우저를 직접 띄워 `newPage()`에 가드를 거는 호출자(`ArticleProfileDiscoveryService` 등)는 `launch({ pinAddresses: true })`를 준다.
+  - 켠 브라우저는 **시스템 프록시를 쓰지 않는다** — 바깥에 프록시로만 나가는 망에서는 가드를 거는 수집이 연결되지 않는다.
+  - `RemoteBrowserLauncher`(다른 PC의 Chrome)에는 걸리지 않는다.

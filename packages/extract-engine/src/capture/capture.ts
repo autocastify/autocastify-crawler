@@ -13,7 +13,9 @@ import {
   newPage,
   type CrawlerBrowser,
   type MacroExecutionResult,
+  type PinAddressOptions,
 } from '@autocast/browser';
+import { isIP } from 'node:net';
 import { resolveAccessPlan, type AccessPlan } from '../engine/access-plan.js';
 import type { PageSnapshot } from '../engine/snapshot.js';
 import { isPublicTarget, type HostResolver } from './public-target.js';
@@ -28,6 +30,10 @@ function safeHost(url: string): string {
     return url.slice(0, 80);
   }
 }
+
+/** 요청 가드와 같은 이름 풀이를 고정 프록시에도 쓴다. */
+const pinOptions = (resolve: HostResolver | undefined): true | PinAddressOptions =>
+  resolve === undefined ? true : { resolveHost: async (hostname) => (await resolve(hostname)).map((address) => ({ address, family: isIP(address) })) };
 
 /** 캡처 한 번에 필요한 것. */
 export interface CaptureInput {
@@ -73,6 +79,8 @@ export async function capture(input: CaptureInput): Promise<PageSnapshot> {
       // 🔴 계획이 정한다. 기본은 `true`(안 뜸)이고, 사람이 로그인·캡차를 처리할 때만 `false`다.
       headless: plan.headless ?? true,
       useStealth: plan.stealth,
+      // 요청 가드는 이름만 본다 — 공개 주소만 열기로 했으면 연결 주소까지 고정한다(DNS 리바인딩 차단).
+      ...(plan.publicTargetsOnly === true ? { pinAddresses: pinOptions(input.hostResolver) } : {}),
       ...(profile.userDataDir === undefined ? {} : { userDataDir: profile.userDataDir }),
     }).catch((error: unknown) => {
       disposeProfile(profile);
