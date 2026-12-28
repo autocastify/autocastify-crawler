@@ -22,6 +22,7 @@ export type LoginCredentials =
 /**
  * 로그인 키를 내주는 쪽이다 — 크롤러 코어는 키가 어디서 오는지 모른다(쓰는 앱이 자기 키 저장소로 꽂는다).
  * 🔴 `fingerprint`는 값을 되돌릴 수 없는 표식이다. 실패를 알릴 때 이것만 돌려준다.
+ * `context.host`는 페이지 호스트이고, 기본 포트가 아니면 `:포트`가 붙는다(소문자 — `URL.host`).
  */
 export interface LoginKeyProvider {
   credentials(keys: LoginKeyNames, context: { host: string; title: string }): Promise<LoginCredentials>;
@@ -115,6 +116,15 @@ function hostOf(url: string): string {
   }
 }
 
+/** 키를 내줄 곳을 가르는 값이다 — 기본 포트가 아니면 포트까지 든다. */
+function keyHostOf(url: string): string {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 /** `host`가 `base`이거나 그 하위 도메인인가. */
 function sameSite(host: string, base: string): boolean {
   return host !== '' && base !== '' && (host === base || host.endsWith(`.${base}`));
@@ -199,12 +209,13 @@ export async function ensureLoggedIn(options: { page: CrawlerPage; spec: WebCraw
     const host = hostOf(page.url());
     const login = loginSpecFor(spec, host, requestedUrl);
     if (login === undefined) throw new LoginFailedError(`${host || '이 주소'}는 설정 주소의 호스트도 hostLogins에 적은 호스트도 아니라 키를 채우지 않았다`);
-    const credentials = await keys.credentials({ usernameKey: login.usernameKey, passwordKey: login.passwordKey }, { host, title: spec.title });
+    const keyHost = keyHostOf(page.url());
+    const credentials = await keys.credentials({ usernameKey: login.usernameKey, passwordKey: login.passwordKey }, { host: keyHost, title: spec.title });
     if (credentials.status === 'missing') throw new LoginKeyMissingError(credentials.missing);
     if (credentials.status === 'rejected') throw new LoginFailedError('앞서 실패한 키라 다시 넣지 않았다 — 키 값을 고친 뒤 다시 한다');
-    // 🔴 키를 받아 오는 사이 다른 호스트로 넘어갔으면 채우지 않는다 — 승인한 호스트에서만 값을 넣는다.
+    // 🔴 키를 받아 오는 사이 다른 호스트나 포트로 넘어갔으면 채우지 않는다 — 승인한 호스트에서만 값을 넣는다.
     const assertSameHost = (): void => {
-      if (hostOf(page.url()) !== host) throw new LoginFailedError(`${host}에서 키를 받은 사이 다른 호스트로 넘어가 채우지 않았다`);
+      if (keyHostOf(page.url()) !== keyHost) throw new LoginFailedError(`${keyHost}에서 키를 받은 사이 다른 호스트로 넘어가 채우지 않았다`);
     };
     assertSameHost();
     await fill(page, login.usernameSelector, credentials.username);
