@@ -25,6 +25,8 @@ import { executePageContentAnalysis, executeWebCrawler } from '@autocast/web-cra
 
 URL의 `${query}` 같은 템플릿 변수는 실행 설정의 `args`로 치환한 뒤 브라우저에 전달한다. 원본 설정 객체는 변경하지 않는다.
 
+`CollectionConfig.captureFormState: true`를 주면 행을 뽑은 때의 화면 조회 조건을 결과 `formState: [{ name, label, type, value }]`로 함께 낸다. HTML에 적힌 첫 값이 아니라 살아 있는 화면의 값이다. 보이는 `select`, `date`·`time`·`datetime-local`·`month`·`week`·`number`·`search`·`text` 칸, 켜진 `radio`·`checkbox`를 최대 30칸(이름표·값 80자) 싣고, 비밀번호·숨은 칸·이메일·전화·계정/카드 `autocomplete`·빈 값·`http` 값은 뺀다. 빈 배열은 조건 칸 없음, 칸 자체가 없으면 읽지 못한 것이다. `BROWSER` 소스 전용이며 iframe·shadow DOM 안은 읽지 않는다. 쪽을 넘기며 모으면 첫 화면의 값이다.
+
 `LINK` 타입 `ExtractionSpec.discovery`가 활성화되면 애플리케이션이 제공한 `ExtraExtractionProfileResolver`로 후속 페이지의 영속 프로필을 해결한다. 신규 `WEB_PAGE_CONTENT`는 AI가 찾은 범용 본문을 `TEXT | HTML` 한 항목으로 수집하며, 고정 중첩 `extractionSpecs`보다 우선하므로 수동 설정을 보존한 채 mode를 전환할 수 있다. 기존 `NEWS_ARTICLE`은 고정 설정 우선 계약을 그대로 유지한다. URL 정규화·AI selector 발견과 DOM 검증은 패키지가 제공하며, 프로필 저장·버전·복구 정책은 소비 애플리케이션이 담당한다.
 
 범용 본문 프로필이 품질 오류를 보고해 새 프로필을 반환하면 같은 후속 링크를 새 selector로 한 번 다시 수집한다. 접근·네트워크 오류는 재탐색을 유발하지 않는다.

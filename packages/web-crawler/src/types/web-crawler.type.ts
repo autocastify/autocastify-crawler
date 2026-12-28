@@ -173,6 +173,23 @@ export interface CollectionSpec {
    * 화면이 부르는 API 응답을 그대로 읽을 때 쓴다 — 생략하면 결과는 이전과 같다.
    */
   captureResponses?: CaptureResponsesSpec;
+  /**
+   * 화면에 걸린 조회 조건 칸(select·날짜·검색 등)의 지금 값을 결과(`formState`)에 함께 낸다.
+   * `BROWSER` 소스 전용이며 iframe·shadow DOM 안은 읽지 않는다. 생략하면 결과는 이전과 같다.
+   */
+  captureFormState?: boolean;
+}
+
+/** 화면의 조회 조건 칸 하나의 지금 값이다. */
+export interface FormStateField {
+  /** `name`, 없으면 `id`, 그것도 없으면 빈 글. */
+  name: string;
+  /** 이어진 `<label>`·`aria-label`·`title`. 없으면 빈 글. */
+  label: string;
+  /** `select` 또는 input의 `type`. */
+  type: string;
+  /** 지금 값. `select`는 보이는 글이다(여러 개면 `, `로 잇는다). */
+  value: string;
 }
 
 /** 응답 본문 수집 조건이다. */
@@ -416,6 +433,8 @@ export interface CollectionResult {
   paginationExtractions?: ExtractionResult[][];
   /** `captureResponses`를 쓴 수집에서만 있다. */
   capturedResponses?: CapturedResponse[];
+  /** `captureFormState`를 쓴 브라우저 수집에서만 있다. 빈 배열은 조건 칸 없음, 칸이 없으면 모름(읽지 못함)이다. */
+  formState?: FormStateField[];
 }
 
 /** WebCrawlerCollectionResult 공개 계약을 정의한다. */

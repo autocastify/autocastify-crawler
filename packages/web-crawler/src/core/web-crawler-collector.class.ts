@@ -5,6 +5,7 @@
 import { CollectionConfig, CollectionResult, ExtractionResult } from '../types/web-crawler.type.js';
 import { CheerioWebCrawlerExtractor } from './cheerio/cheerio-web-crawler-extractor.class.js';
 import { waitForCollectionSelector } from './collection-selector.js';
+import { readFormState } from './form-state.js';
 import { PaginationWebCrawlerExtractor } from './pagination-web-crawler.class.js';
 import { WebCrawlerExtraCollector } from './web-crawler-extra-collector.class.js';
 import { WebCrawlerExtractor } from './web-crawler-extractor.class.js';
@@ -53,6 +54,9 @@ export class DefaultWebCrawlerCollector implements WebCrawlerCollector {
 
     let extractions = await this._webCrawlerExtractor.process(page, collectionConfig);
 
+    // 후속 수집은 오래 걸려 그 사이 화면이 바뀔 수 있어 행을 뽑은 바로 뒤에 읽는다.
+    const formState = collectionConfig.captureFormState ? await readFormState(page) : undefined;
+
     if (this._webCrawlerExtraCollector) {
       extractions = await this._webCrawlerExtraCollector.process(extractions);
     }
@@ -69,6 +73,7 @@ export class DefaultWebCrawlerCollector implements WebCrawlerCollector {
       dataName,
       extractions: this.removePostProcessing(extractions),
       paginationExtractions,
+      ...(formState ? { formState } : {}),
     };
   }
 }

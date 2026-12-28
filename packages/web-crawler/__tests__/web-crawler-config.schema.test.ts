@@ -39,6 +39,15 @@ describe('webCrawlerConfigRequestSchema', () => {
     expect(result.collectionConfigs[0].itemKey).toBe('title');
   });
 
+  it('컬렉션의 captureFormState를 보존한다', () => {
+    const result = webCrawlerConfigRequestSchema.parse({
+      ...MINIMAL_VALID_CONFIG,
+      collectionConfigs: [{ ...MINIMAL_VALID_CONFIG.collectionConfigs[0], captureFormState: true }],
+    });
+
+    expect(result.collectionConfigs[0].captureFormState).toBe(true);
+  });
+
   it('title·url·timeout·maxConcurrency·collectionConfigs가 없으면 거부한다', () => {
     const result = webCrawlerConfigRequestSchema.safeParse({});
 

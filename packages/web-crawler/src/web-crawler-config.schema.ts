@@ -216,6 +216,10 @@ const collectionConfigSchema = z.object({
   captureResponses: z
     .object({ urlPattern: z.string().min(1), maxCount: z.number().int().positive().max(50).optional() })
     .optional(),
+  captureFormState: z
+    .boolean()
+    .optional()
+    .describe('화면의 조회 조건 칸(select·날짜·시간·숫자·검색·글, 켜진 radio·checkbox)의 지금 값을 결과 formState에 함께 낸다. source.type이 BROWSER(생략 포함)일 때만 내며 iframe·shadow DOM 안은 읽지 않는다.'),
   extractionSpecs: z.array(extractionSpecSchema),
   paginationSpec: paginationSpecSchema.optional().describe('다음 쪽으로 넘기는 규칙. 🔴 source.type이 BROWSER(생략 포함)일 때만 쓴다 — HTML·RSS·JSON 소스에 주면 거절된다.'),
   filterSpecs: z.array(filterSpecSchema).optional(),
