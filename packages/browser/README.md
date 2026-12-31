@@ -29,4 +29,3 @@
 - **오토스크롤의 끝 판정은 하나가 아니다.** 높이·행 수·바닥 도달을 함께 보고 `reason`(`BOTTOM`/`STABLE`/`BLOCKED`/`TIMEOUT`/`MAX_SCROLLS`)으로 이유를 남긴다 — 막힌 것과 다 내려간 것을 구분하지 못하면 부분 수집이 성공으로 끝난다.
 - 🔴 **요청 가드는 이름만 본다.** 가드를 거는 수집은 `pinAddresses`를 켠다 — Chrome이 같은 이름을 다시 풀어 내부 주소에 닿는 것(DNS 리바인딩)을 프록시가 막는다. `web-crawler`의 수집 함수와 `extract-engine`의 `publicTargetsOnly`는 스스로 켠다. 브라우저를 직접 띄워 `newPage()`에 가드를 거는 호출자(`ArticleProfileDiscoveryService` 등)는 `launch({ pinAddresses: true })`를 준다.
   - 켠 브라우저는 **시스템 프록시를 쓰지 않는다** — 바깥에 프록시로만 나가는 망에서는 가드를 거는 수집이 연결되지 않는다.
-  - `RemoteBrowserLauncher`(다른 PC의 Chrome)에는 걸리지 않는다.

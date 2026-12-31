@@ -91,10 +91,7 @@ export interface WebCrawlerSpec {
    * 🔴 0행은 이 값과 상관없이 언제나 실패다.
    */
   shapeCheck?: boolean;
-  /**
-   * 수집의 Chrome을 띄울 PC(Chrome을 빌려 주는 쪽의 PC id). 생략하면 앱이 도는 PC(메인)다.
-   * 🔴 Chrome만 그 PC에서 돌고 설정·결과·받은 파일은 앱 데이터 폴더에 남는다. 그 PC에서는 앱이 프로필 폴더를 만들지 않는다.
-   */
+  /** 수집을 돌릴 PC의 id나 이름. 본체는 읽지 않고 쓰는 쪽이 해석한다. 생략하면 쓰는 쪽의 기본을 따른다. */
   worker?: string;
   /** 사람 브라우저 길 — 사람 브라우저(클로드 크롬 등)에서 추출 스크립트로 모은 JSON을 받아 같은 검사·다듬기를 태운다는 표시다. */
   humanBrowser?: boolean;

@@ -26,7 +26,6 @@ pnpm test
 ## 쓰는 쪽이 꽂는 것
 
 - 로그인 키 공급자(`LoginKeyProvider`)·요청 머리의 `{{key:이름}}` 값.
-- 다른 PC의 Chrome을 빌리는 `BrowserLauncher`.
 - 분석 워커의 세션 통로 `SessionDriver`(`runExtractEngineCli(argv, {driver})`). 없으면 `worker run --dry-run`만 된다.
 - 호출자 id는 `AUTOCAST_CALLER_ID` 환경 변수, MCP HTTP 모드는 `x-caller-id` 머리.
 

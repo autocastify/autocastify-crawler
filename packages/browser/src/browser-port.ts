@@ -47,7 +47,6 @@ export interface BrowserOptions {
    * 브라우저의 모든 연결을 루프백 프록시로 보내, 프록시가 **검사한 바로 그 주소로** 연결하게 한다(DNS 리바인딩 차단). 요청 가드를 거는 수집이 켠다.
    *
    * 🔴 시스템 프록시를 쓰지 않고, 호출자가 준 프록시 인자(`--proxy-*`)도 버린다. 사람이 로그인하려고 여는 창에는 켜지 않는다.
-   * 이미 떠 있는 Chrome에 붙는 `RemoteBrowserLauncher`에는 걸 수 없다(이 기계의 프록시에 닿지 못한다).
    */
   pinAddresses?: boolean | PinAddressOptions;
 }
